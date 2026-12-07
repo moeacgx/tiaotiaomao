@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use super::handlers::AppState;
-use super::{create_admin_router, AdminAuth, Credentials};
+use super::{create_admin_router, AdminAuth, Credentials, SqliteSessionStore};
 use crate::core::Core;
 use crate::plugins::cloudflare::testing::MockClient;
 use crate::plugins::monitor::vendor::{MockVendor, VendorError};
@@ -35,6 +35,8 @@ struct App {
     update_exe: PathBuf,
     update_dir: PathBuf,
     update_source: Arc<FakeSource>,
+    /// 会话存储。同一个句柄可以再搭一个路由，模拟服务重启后换新进程。
+    sessions: SqliteSessionStore,
 }
 
 mod api_docs_tests;
@@ -78,7 +80,21 @@ impl App {
         app
     }
 
-    async fn login(&mut self) {
+    /// 模拟一次服务重启：同一份数据、同一个会话库，重新搭一个路由
+    fn restarted(&self) -> Router {
+        let credentials = Credentials::from_password("admin".to_string(), "secret-pass").unwrap();
+        let state = AppState::new(
+            self.core.clone(),
+            AdminAuth::new(Some(credentials)),
+            Arc::new(PublicConfig::default()),
+            self.sessions.clone(),
+        )
+        .without_boce_key_check();
+        create_admin_router(state)
+    }
+
+    /// 登录一次，返回这次登录的 cookie（不覆盖 `self.cookie`）
+    async fn fresh_login(&mut self) -> String {
         let response = self
             .send(
                 Method::POST,
@@ -91,13 +107,17 @@ impl App {
             )
             .await;
         assert_eq!(response.status, StatusCode::SEE_OTHER);
-        self.cookie = response.headers[header::SET_COOKIE]
+        response.headers[header::SET_COOKIE]
             .to_str()
             .unwrap()
             .split(';')
             .next()
             .unwrap()
-            .to_string();
+            .to_string()
+    }
+
+    async fn login(&mut self) {
+        self.cookie = self.fresh_login().await;
     }
 
     fn logged_out(name: &str) -> App {
@@ -174,10 +194,12 @@ impl App {
             Storage::in_memory().unwrap(),
             PluginHost::with_plugins(MonitorPlugin::with_vendor(Box::new(vendor)), plugin),
         )));
+        let sessions = SqliteSessionStore::in_memory().unwrap();
         let state = AppState::new(
             core.clone(),
             AdminAuth::new(Some(credentials)),
             Arc::new(public),
+            sessions.clone(),
         )
         .without_boce_key_check()
         .with_updater(updater);
@@ -190,6 +212,7 @@ impl App {
             cf,
             certs,
             core,
+            sessions,
         }
     }
 
@@ -355,6 +378,64 @@ async fn logout_ends_the_session() {
     assert_eq!(reply.headers[header::LOCATION], "/admin/login");
     let reply = app.get("/admin/dashboard").await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
+}
+
+/// 重启（内置更新也会重启）之后，同一张 cookie 仍然能进后台
+#[tokio::test]
+async fn login_survives_a_restart() {
+    let app = App::new("restart-session").await;
+    assert_eq!(app.sessions.count().unwrap(), 1, "登录要在库里留下一条会话");
+
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/admin/dashboard")
+        .header(header::COOKIE, &app.cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.restarted().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// 退出登录要真的删掉库里那一行，不只是清 cookie
+#[tokio::test]
+async fn logout_deletes_the_stored_session() {
+    let app = App::new("logout-row").await;
+    assert_eq!(app.sessions.count().unwrap(), 1);
+
+    let reply = app.send(Method::POST, "/admin/logout", None, true).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(app.sessions.count().unwrap(), 0);
+}
+
+/// 同一账号在多处登录各自一条会话，退出其中一处不影响另一处
+#[tokio::test]
+async fn two_logins_are_independent() {
+    let mut app = App::logged_out("two-logins");
+    let first = app.fresh_login().await;
+    let second = app.fresh_login().await;
+    assert_ne!(first, second, "每次登录都是一张新的会话");
+    assert_eq!(app.sessions.count().unwrap(), 2);
+
+    // 第一处退出登录
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/logout")
+        .header(header::COOKIE, &first)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(app.sessions.count().unwrap(), 1, "只删掉退出的那一张");
+
+    // 第二处不受影响
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/admin/dashboard")
+        .header(header::COOKIE, &second)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]

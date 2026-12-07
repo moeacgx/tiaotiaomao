@@ -40,10 +40,17 @@ pub struct AppState {
     pub require_boce_key: bool,
     /// The built-in update: where releases come from, which file is replaced
     pub update: Arc<crate::update::Updater>,
+    /// 后台登录会话的存储；正式运行时落在程序自己的库文件里，重启不掉线
+    pub sessions: crate::admin::SqliteSessionStore,
 }
 
 impl AppState {
-    pub fn new(core: SharedCore, auth: AdminAuth, public: Arc<PublicConfig>) -> Self {
+    pub fn new(
+        core: SharedCore,
+        auth: AdminAuth,
+        public: Arc<PublicConfig>,
+        sessions: crate::admin::SqliteSessionStore,
+    ) -> Self {
         Self {
             core,
             auth,
@@ -51,6 +58,7 @@ impl AppState {
             monitor_job: Arc::new(std::sync::Mutex::new(MonitorJob::default())),
             require_boce_key: true,
             update: Arc::new(crate::update::Updater::from_env()),
+            sessions,
         }
     }
 

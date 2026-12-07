@@ -117,6 +117,7 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
     super::admin_ext::init_tables(conn)?;
     super::api_keys::init_tables(conn)?;
     init_plugin_tables(conn)?;
+    init_admin_sessions(conn)?;
 
     Ok(())
 }
@@ -156,6 +157,26 @@ pub fn init_plugin_tables(conn: &Connection) -> SqlResult<()> {
 
     migrate_plugin_setting_keys(conn)?;
 
+    Ok(())
+}
+
+/// Admin login sessions live in this program's own database, so a restart (including the one
+/// the built-in updater does) no longer signs everybody out. `data` is the serialized session
+/// record, `expires_at` is a Unix timestamp in seconds. Expired rows are removed on startup and
+/// whenever one is loaded.
+pub fn init_admin_sessions(conn: &Connection) -> SqlResult<()> {
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS admin_sessions (
+            id TEXT PRIMARY KEY,
+            data TEXT NOT NULL,
+            expires_at INTEGER NOT NULL
+        )",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at)",
+        [],
+    )?;
     Ok(())
 }
 
