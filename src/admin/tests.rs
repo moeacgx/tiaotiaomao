@@ -37,6 +37,7 @@ struct App {
     update_source: Arc<FakeSource>,
 }
 
+mod api_docs_tests;
 mod api_tests;
 mod mcp_tests;
 mod update_tests;

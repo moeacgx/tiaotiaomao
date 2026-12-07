@@ -191,14 +191,8 @@ fn tools_tab() -> String {
     format!(
         r##"<div class="card"><div class="card-header"><h3 class="card-title">工具<span class="card-sub">共 {} 个</span></h3></div>
 <div class="card-body p-0 table-wrap"><table class="table table-hover mcp-tools-table"><thead><tr><th>名称</th><th>说明</th><th>参数</th><th>读或写</th><th>需要的权限</th></tr></thead><tbody>{}</tbody></table></div></div>
-<div class="card"><div class="card-header"><h3 class="card-title">HTTP API 与 stdio</h3></div><div class="card-body"><p class="sub">同一个密钥也能直接调用 HTTP 接口（<code>/api/v1</code>），或在本机用 <code>tiaotiaomao mcp</code> 以 stdio 方式接入（工具相同，走本机命令行）。写接口可选带 <code>Idempotency-Key</code> 请求头，行为与 <code>request_id</code> 相同。</p>
-<pre class="code-block" id="http-example"><code>curl -H "Authorization: Bearer mh_你的密钥" {origin}/api/v1/urls
-curl -X POST -H "Authorization: Bearer mh_你的密钥" \
-  -H "Content-Type: application/json" \
-  -d '{{"name":"活动页","link":"https://example.com/a","entry_domain":"go.example.com"}}' \
-  {origin}/api/v1/urls
-curl -X POST -H "Authorization: Bearer mh_你的密钥" -H "Content-Type: application/json" -d '{{"link":"https://example.com/b"}}' {origin}/api/v1/urls/12/rotate</code></pre>
-<pre class="code-block mt-3" id="stdio-config"><code>{{
+<div class="card"><div class="card-header"><h3 class="card-title">stdio 接入</h3></div><div class="card-body"><p class="sub">在本机用 <code>tiaotiaomao mcp</code> 以 stdio 方式接入，工具和远程 MCP 相同。需要直接在程序或脚本里调用 HTTP 接口时，看<a href="/admin/api">API 对接</a>页：那里有全部接口、参数、curl / Python / JavaScript 示例和在线试用，这里不再重复。</p>
+<pre class="code-block" id="stdio-config"><code>{{
   "mcpServers": {{
     "tiaotiaomao": {{
       "command": "tiaotiaomao",
@@ -207,7 +201,7 @@ curl -X POST -H "Authorization: Bearer mh_你的密钥" -H "Content-Type: applic
   }}
 }}</code></pre>
 <p class="sub mt-2 mb-0">stdio 方式也可以不写 --url 和 --token，改设环境变量 TIAOTIAOMAO_API_URL 和 TIAOTIAOMAO_API_TOKEN（旧名 MULTIHOP_API_URL、MULTIHOP_API_TOKEN 仍然可用）。</p>
-<div class="mt-3 d-flex gap-2"><button type="button" class="btn btn-sm btn-tint" data-action="copy-pre" data-target="http-example"><svg class="icon"><use href="#icon-copy"/></svg>复制 HTTP 示例</button><button type="button" class="btn btn-sm btn-tint" data-action="copy-pre" data-target="stdio-config"><svg class="icon"><use href="#icon-copy"/></svg>复制 stdio 配置</button></div>
+<div class="mt-3 d-flex gap-2"><button type="button" class="btn btn-sm btn-tint" data-action="copy-pre" data-target="stdio-config"><svg class="icon"><use href="#icon-copy"/></svg>复制 stdio 配置</button></div>
 </div></div>"##,
         tools::list().len(),
         rows,
@@ -215,15 +209,16 @@ curl -X POST -H "Authorization: Bearer mh_你的密钥" -H "Content-Type: applic
     )
 }
 
-const KEYS_TAB_HEAD: &str = r##"<div class="card"><div class="card-header"><h3 class="card-title">调用密钥<span class="card-sub">共 {count} 把</span></h3><button type="button" class="btn btn-primary ms-auto" data-action="new-key"><svg class="icon"><use href="#icon-plus"/></svg>创建 MCP 密钥</button></div>"##;
+const KEYS_TAB_HEAD: &str = r##"<div class="card"><div class="card-header"><h3 class="card-title">调用密钥<span class="card-sub">共 {count} 把</span></h3><button type="button" class="btn btn-primary ms-auto" data-action="new-key"><svg class="icon"><use href="#icon-plus"/></svg>创建密钥</button></div>"##;
 
-const KEYS_EMPTY: &str = r##"<div class="card-body"><div class="empty-state"><div class="empty-state-icon"><svg class="icon"><use href="#icon-key"/></svg></div><div class="empty-state-title">还没有密钥</div><div class="empty-state-text">一个客户端用一把密钥，点右上角「创建 MCP 密钥」。</div></div></div></div>
-<div class="alert alert-info"><svg class="icon alert-icon"><use href="#icon-info-circle"/></svg><div class="alert-content">权限对 HTTP API 和 MCP 两条通道同样生效。没有权限的调用返回 403，禁用的密钥和过期的密钥一样无法调用。</div></div>"##;
+const KEYS_EMPTY: &str = r##"<div class="card-body"><div class="empty-state"><div class="empty-state-icon"><svg class="icon"><use href="#icon-key"/></svg></div><div class="empty-state-title">还没有密钥</div><div class="empty-state-text">一个程序用一把密钥，点右上角「创建密钥」。</div></div></div></div>
+<div class="alert alert-info"><svg class="icon alert-icon"><use href="#icon-info-circle"/></svg><div class="alert-content">这里创建的密钥同时可用于 API 和 MCP。权限对两条通道同样生效。没有权限的调用返回 403，禁用的密钥和过期的密钥一样无法调用。</div></div>"##;
 
 const KEYS_TABLE_HEAD: &str = r##"<div class="card-body p-0 table-wrap"><table class="table table-hover mcp-keys-table"><thead><tr><th>名称</th><th>前缀</th><th>权限</th><th>过期时间</th><th>最近使用</th><th>状态</th><th class="nowrap">操作</th></tr></thead><tbody>"##;
 
-const MODALS: &str = r##"<div class="modal modal-blur fade mh-dialog" id="key-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="key-modal-title" aria-hidden="true"><div class="modal-dialog modal-dialog-centered" role="document"><form class="modal-content" id="key-form" novalidate><div class="modal-status bg-primary"></div><div class="modal-header"><h5 class="modal-title" id="key-modal-title"><span class="dialog-badge dialog-badge-primary"><svg class="icon"><use href="#icon-key"/></svg></span><span>创建 MCP 密钥</span></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div><div class="modal-body">
-<div class="form-group"><label class="form-label" for="key-name">名称<span class="form-required">*</span></label><input type="text" id="key-name" name="name" class="form-control" placeholder="例如：Claude Code" autocomplete="off"><div class="form-feedback"></div><div class="form-hint">一个客户端用一把，出问题时可以单独禁用或删除。</div></div>
+pub(super) const MODALS: &str = r##"<div class="modal modal-blur fade mh-dialog" id="key-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="key-modal-title" aria-hidden="true"><div class="modal-dialog modal-dialog-centered" role="document"><form class="modal-content" id="key-form" novalidate><div class="modal-status bg-primary"></div><div class="modal-header"><h5 class="modal-title" id="key-modal-title"><span class="dialog-badge dialog-badge-primary"><svg class="icon"><use href="#icon-key"/></svg></span><span>创建密钥</span></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div><div class="modal-body">
+<p class="sub mt-0">这把密钥同时可用于 API 和 MCP；按这个程序实际需要的接口勾选权限。</p>
+<div class="form-group"><label class="form-label" for="key-name">名称<span class="form-required">*</span></label><input type="text" id="key-name" name="name" class="form-control" placeholder="例如：同步脚本" autocomplete="off"><div class="form-feedback"></div><div class="form-hint">一个程序用一把，出问题时可以单独禁用或删除。</div></div>
 <div class="form-group mt-3"><label class="form-label">权限</label><div class="form-check-group" id="key-perms">
 <label class="form-check"><input type="checkbox" class="form-check-input" name="permissions" value="urls:read" checked> <span class="form-check-label">短链读取 <code>urls:read</code></span></label>
 <label class="form-check"><input type="checkbox" class="form-check-input" name="permissions" value="stats:read" checked> <span class="form-check-label">统计读取 <code>stats:read</code></span></label>
@@ -234,7 +229,7 @@ const MODALS: &str = r##"<div class="modal modal-blur fade mh-dialog" id="key-mo
 </div><div class="modal-footer"><button type="button" class="btn btn-ghost" data-bs-dismiss="modal">取消</button><button type="submit" class="btn btn-primary"><svg class="icon"><use href="#icon-key"/></svg>创建</button></div></form></div></div>
 <div class="modal modal-blur fade mh-dialog" id="key-created-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="key-created-title" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false"><div class="modal-dialog modal-dialog-centered" role="document"><div class="modal-content"><div class="modal-status bg-success"></div><div class="modal-header"><h5 class="modal-title" id="key-created-title"><span class="dialog-badge dialog-badge-primary"><svg class="icon"><use href="#icon-key"/></svg></span><span>密钥已创建</span></h5></div><div class="modal-body"><div class="alert alert-warning" role="alert"><svg class="icon alert-icon"><use href="#icon-alert-triangle"/></svg><div class="alert-content">密钥只显示这一次，请现在复制并保存。关闭后无法再查看，丢了只能删除后重建。</div></div><div class="input-group"><input type="text" id="key-plain" class="form-control" readonly aria-label="新密钥"><button type="button" class="btn btn-primary" data-action="copy-key"><svg class="icon"><use href="#icon-copy"/></svg>复制</button></div></div><div class="modal-footer"><button type="button" class="btn btn-ghost" data-bs-dismiss="modal">我已保存，关闭</button></div></div></div></div>"##;
 
-fn keys_tab(keys: &[ApiKeyRecord]) -> String {
+pub(super) fn keys_tab(keys: &[ApiKeyRecord]) -> String {
     let mut html = KEYS_TAB_HEAD.replace("{count}", &keys.len().to_string());
     if keys.is_empty() {
         html.push_str(KEYS_EMPTY);
@@ -244,12 +239,12 @@ fn keys_tab(keys: &[ApiKeyRecord]) -> String {
             html.push_str(&key_row(key));
         }
         html.push_str("</tbody></table></div></div>");
-        html.push_str(r##"<div class="alert alert-info"><svg class="icon alert-icon"><use href="#icon-info-circle"/></svg><div class="alert-content">权限对 HTTP API 和 MCP 两条通道同样生效：没有权限返回 403，禁用的和过期的密钥一律 401。在这个版本之前创建的密钥自动拥有全部权限且不过期，已发出的密钥继续可用。</div></div>"##);
+        html.push_str(r##"<div class="alert alert-info"><svg class="icon alert-icon"><use href="#icon-info-circle"/></svg><div class="alert-content">这里创建的密钥同时可用于 API 和 MCP。权限对两条通道同样生效：没有权限返回 403，禁用的和过期的密钥一律 401。在这个版本之前创建的密钥自动拥有全部权限且不过期，已发出的密钥继续可用。</div></div>"##);
     }
     html
 }
 
-fn calls_tab(keys: &[ApiKeyRecord]) -> String {
+pub(super) fn calls_tab(keys: &[ApiKeyRecord], default_channel: Option<&str>) -> String {
     let mut options = String::from(r##"<option value="">全部密钥</option>"##);
     for k in keys {
         options.push_str(&format!(
@@ -258,17 +253,23 @@ fn calls_tab(keys: &[ApiKeyRecord]) -> String {
             esc(&k.name)
         ));
     }
+    let api_selected = if default_channel == Some("api") {
+        " selected"
+    } else {
+        ""
+    };
     format!(
         r##"<div class="card" id="calls-card"><div class="card-header"><h3 class="card-title">调用记录<span class="card-sub" id="calls-count">最近 30 天，最多 10000 条</span></h3></div>
 <div class="card-body"><div class="page-toolbar">
 <select id="calls-key" class="form-select" style="width:auto;max-width:220px" aria-label="按密钥筛选">{options}</select>
-<select id="calls-channel" class="form-select" style="width:auto;max-width:140px" aria-label="按通道筛选"><option value="">全部通道</option><option value="mcp">MCP</option><option value="api">API</option></select>
+<select id="calls-channel" class="form-select" style="width:auto;max-width:140px" aria-label="按通道筛选"><option value="">全部通道</option><option value="mcp">MCP</option><option value="api"{api_selected}>API</option></select>
 <select id="calls-result" class="form-select" style="width:auto;max-width:140px" aria-label="按结果筛选"><option value="">全部结果</option><option value="ok">成功</option><option value="fail">失败</option></select>
 <button type="button" class="btn btn-tint" data-action="reload-calls">刷新</button>
 </div></div>
 <div class="table-wrap"><table class="table table-hover"><thead><tr><th>时间</th><th>密钥</th><th>通道</th><th>工具或接口</th><th>网址编号</th><th>结果</th><th>request_id</th><th class="text-end">耗时</th></tr></thead><tbody id="calls-rows"><tr><td colspan="8" class="text-center sub">加载中…</td></tr></tbody></table></div>
 <div class="card-body calls-pager"><span class="sub" id="calls-pager-text"></span><span class="page-toolbar-spacer"></span><button type="button" class="btn btn-sm btn-tint" data-action="calls-prev" data-page="prev">上一页</button><button type="button" class="btn btn-sm btn-tint" data-action="calls-next" data-page="next">下一页</button></div></div>"##,
-        options = options
+        options = options,
+        api_selected = api_selected,
     )
 }
 
@@ -288,6 +289,6 @@ pub fn page_body(keys: &[ApiKeyRecord], origin: &str) -> String {
         tools = tools_tab().replace("{{ORIGIN}}", &esc(origin)),
         keys = keys_tab(keys),
         modals = MODALS,
-        calls = calls_tab(keys),
+        calls = calls_tab(keys, None),
     )
 }

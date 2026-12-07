@@ -1,3 +1,5 @@
+mod api_docs;
+mod api_docs_templates;
 mod api_templates;
 mod api_urls;
 mod api_v1;

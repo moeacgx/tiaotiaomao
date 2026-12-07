@@ -87,7 +87,7 @@ Release 里只发布 Linux 的包，文件名固定（内置更新按这些名�
 
 ```text
 GET    /api/v1/context               当前密钥的名称、权限、过期时间和版本号
-GET    /api/v1/urls                  列表
+GET    /api/v1/urls                  列表（?q= 搜索、?category= 分类、?page= 和 ?page_size= 分页）
 POST   /api/v1/urls                  新增（name、link、entry_domain 必填）
 GET    /api/v1/urls/{id}             查询
 PATCH  /api/v1/urls/{id}             局部修改
@@ -95,6 +95,7 @@ DELETE /api/v1/urls/{id}             删除
 POST   /api/v1/urls/{id}/rotate      换目标链接，body 是 {"link": "..."}，编号和短码不变，返回 previous_link
 GET    /api/v1/urls/{id}/stats       最近几天的访问，?days=7（1 到 366）
 GET    /api/v1/domains               域名池
+GET    /api/v1/openapi.json          OpenAPI 3.0 文档，不需要密钥
 ```
 
 ```text
@@ -105,6 +106,8 @@ curl -X POST -H "Authorization: Bearer mh_你的密钥" -H "Content-Type: applic
 出错时统一返回 `{"error":{"code":"...","message":"..."}}`：401 `unauthorized`、403 `forbidden`、404 `not_found`、409 `conflict`、422 `invalid`、400 `bad_json`。校验规则和后台表单是同一套。
 
 写入接口（`POST`、`PATCH`、`DELETE`）可以带 `Idempotency-Key` 请求头（1 到 64 个字符）。同一把密钥、同一个值，24 小时内重复调用且参数相同，直接返回第一次的结果，不会重复执行；参数不同返回 409 `conflict`。
+
+**API 对接页与接口文档。** 后台菜单「API 对接」（`/admin/api`）面向写程序、脚本和定时任务的开发者：接入说明、全部接口的 curl / Python（requests）/ JavaScript（fetch）示例、常见场景脚本（批量新增并保存编号、定时更换目标链接、读取统计、按编号编辑或删除）、在线试用，以及与「MCP 管理」共用的调用密钥和调用记录。机器可读的 OpenAPI 3.0 文档在 `GET /api/v1/openapi.json`，不需要密钥，可以直接导入代码生成工具；页面和文档由同一份接口表生成，不会一边加了接口另一边漏掉。
 
 **接入远程 MCP。** 后台同一个地址的 `POST /mcp` 就是 MCP 服务（Streamable HTTP，JSON-RPC），认证和接口一样用密钥。Codex 在 `~/.codex/config.toml` 里加：
 

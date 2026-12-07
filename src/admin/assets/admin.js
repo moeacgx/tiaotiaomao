@@ -1582,12 +1582,13 @@
     }
   }
 
-  // ---------- 接口与 MCP 页：创建密钥 ----------
-  // ---------- MCP 管理 ----------
+  // ---------- API 对接 / MCP 管理（共用标签页、密钥和调用记录） ----------
   var MCP_TABS = ['connect', 'tools', 'keys', 'calls'];
+  var API_DOC_TABS = ['start', 'reference', 'scenarios', 'try', 'keys', 'calls'];
+  var pageTabs = MCP_TABS;
 
-  function mcpShowTab(name) {
-    if (MCP_TABS.indexOf(name) < 0) { name = 'connect'; }
+  function showPageTab(name) {
+    if (pageTabs.indexOf(name) < 0) { name = pageTabs[0]; }
     $$('.mcp-tab').forEach(function (b) {
       var on = b.dataset.mcpTab === name;
       b.classList.toggle('active', on);
@@ -1595,6 +1596,25 @@
     });
     $$('.mcp-pane').forEach(function (p) { p.hidden = p.dataset.mcpPane !== name; });
     if (name === 'calls' && !callsState.loaded) { loadCalls(); }
+  }
+
+  function initPageTabs(tabs, fallback) {
+    pageTabs = tabs;
+    // 地址栏 #keys、#calls 等也能直接打开某一页
+    var wanted = (location.hash || '').replace('#', '');
+    showPageTab(tabs.indexOf(wanted) >= 0 ? wanted : fallback);
+    $$('.mcp-tab').forEach(function (b) {
+      b.addEventListener('click', function () {
+        showPageTab(b.dataset.mcpTab);
+        history.replaceState(null, '', '#' + b.dataset.mcpTab);
+      });
+    });
+    document.addEventListener('click', function (e) {
+      var link = e.target.closest ? e.target.closest('[data-mcp-tab-link]') : null;
+      if (!link) { return; }
+      showPageTab(link.dataset.mcpTabLink);
+      history.replaceState(null, '', '#' + link.dataset.mcpTabLink);
+    });
   }
 
   var callsState = { page: 1, loaded: false };
@@ -1690,21 +1710,7 @@
   }
 
   function initIntegrations() {
-    // 标签页：地址栏 #keys、#calls 等也能直接打开某一页
-    var wanted = (location.hash || '').replace('#', '');
-    mcpShowTab(MCP_TABS.indexOf(wanted) >= 0 ? wanted : 'connect');
-    $$('.mcp-tab').forEach(function (b) {
-      b.addEventListener('click', function () {
-        mcpShowTab(b.dataset.mcpTab);
-        history.replaceState(null, '', '#' + b.dataset.mcpTab);
-      });
-    });
-    document.addEventListener('click', function (e) {
-      var link = e.target.closest ? e.target.closest('[data-mcp-tab-link]') : null;
-      if (!link) { return; }
-      mcpShowTab(link.dataset.mcpTabLink);
-      history.replaceState(null, '', '#' + link.dataset.mcpTabLink);
-    });
+    initPageTabs(MCP_TABS, 'connect');
 
     // Cursor / Codex 配置片段的切换
     $$('.mcp-client-tab').forEach(function (b) {
@@ -1715,12 +1721,20 @@
       });
     });
 
+    bindCallsFilters();
+    initKeyCalls();
+  }
+
+  function bindCallsFilters() {
     // 调用记录的筛选与分页
     ['calls-key', 'calls-channel', 'calls-result'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) { el.addEventListener('change', function () { callsState.page = 1; loadCalls(); }); }
     });
+  }
 
+  // 创建密钥的弹窗和列表操作，API 对接和 MCP 管理两个页面共用
+  function initKeyCalls() {
     var Modal = modalClass();
     var form = $('#key-form');
     var modalEl = $('#key-modal');
@@ -1775,19 +1789,162 @@
       }, function (err) { busy(button, false); fail(err); });
     });
 
-    // 「创建 MCP 密钥」按钮和接入步骤里的链接都打开这个弹窗
+    // 「创建密钥」按钮和接入步骤里的链接都打开这个弹窗
     document.addEventListener('click', function (e) {
       var el = e.target.closest ? e.target.closest('[data-action="new-key"]') : null;
       if (!el) { return; }
       e.preventDefault();
       var link = el.closest('[data-mcp-tab-link]');
       if (link) {
-        mcpShowTab(link.dataset.mcpTabLink);
+        showPageTab(link.dataset.mcpTabLink);
         history.replaceState(null, '', '#' + link.dataset.mcpTabLink);
       }
       var instance = (Modal.getInstance && Modal.getInstance(modalEl)) || new Modal(modalEl);
       instance.show();
     });
+  }
+
+  // ---------- API 对接：代码示例切换和在线试用 ----------
+  function initCodeTabs() {
+    $$('.code-tab').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var box = b.closest('[data-code-tabs]');
+        if (!box) { return; }
+        $$('.code-tab', box).forEach(function (x) {
+          var on = x === b;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        $$('.code-pane', box).forEach(function (p) {
+          p.hidden = p.dataset.codePane !== b.dataset.codeTab;
+        });
+      });
+    });
+  }
+
+  function tryShowForm(select) {
+    var value = select.value;
+    $$('[data-try-form]').forEach(function (f) { f.hidden = f.dataset.tryForm !== value; });
+  }
+
+  // 在线试用：密钥只在内存里，不写 localStorage、不写 URL；写接口先弹页内确认框。
+  function initTry() {
+    var select = $('#try-endpoint');
+    var send = $('#try-send');
+    if (!select || !send) { return; }
+    tryShowForm(select);
+    select.addEventListener('change', function () { tryShowForm(select); });
+
+    var keyInput = $('#try-key');
+    var errorBox = $('#try-error');
+    var response = $('#try-response');
+    var meta = $('#try-meta');
+    var statusEl = $('#try-status');
+    var timeEl = $('#try-time');
+    var urlEl = $('#try-url');
+
+    function showError(message) {
+      errorBox.textContent = message || '';
+    }
+
+    function showResult(status, text, ms, url) {
+      meta.hidden = false;
+      statusEl.textContent = 'HTTP ' + status;
+      statusEl.className = 'badge ' + (status >= 200 && status < 300 ? 'bg-green-lt' : 'bg-red-lt');
+      timeEl.textContent = ms + ' ms';
+      urlEl.textContent = url;
+      var pretty = text || '';
+      try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { /* keep text */ }
+      response.hidden = false;
+      response.textContent = pretty;
+    }
+
+    send.addEventListener('click', function () {
+      showError('');
+      var form = $('[data-try-form="' + select.value + '"]');
+      if (!form) { showError('请选择一个接口'); return; }
+      var method = form.dataset.tryMethod;
+      var needsKey = form.dataset.tryAuth === 'true';
+      var key = keyInput.value.trim();
+      if (needsKey && !key) {
+        showError('请先粘贴 API 密钥');
+        keyInput.focus();
+        return;
+      }
+      var path = form.dataset.tryPath;
+      var emptyPath = null;
+      $$('[data-try-path]', form).forEach(function (input) {
+        var v = input.value.trim();
+        if (!v && !emptyPath) { emptyPath = input; }
+        path = path.replace('{' + input.dataset.tryPath + '}', encodeURIComponent(v));
+      });
+      if (emptyPath) {
+        showError('请填写路径参数');
+        emptyPath.focus();
+        return;
+      }
+      if (path.indexOf('{') >= 0) { showError('请填写路径参数'); return; }
+      var query = [];
+      $$('[data-try-query]', form).forEach(function (input) {
+        var v = input.value.trim();
+        if (v) { query.push(encodeURIComponent(input.dataset.tryQuery) + '=' + encodeURIComponent(v)); }
+      });
+      if (query.length) { path += (path.indexOf('?') >= 0 ? '&' : '?') + query.join('&'); }
+
+      var headers = {};
+      if (needsKey) { headers.Authorization = 'Bearer ' + key; }
+      var body;
+      var bodyInput = $('[data-try-body]', form);
+      if (bodyInput) {
+        try { body = JSON.stringify(JSON.parse(bodyInput.value)); }
+        catch (e) {
+          showError('请求体不是合法的 JSON');
+          bodyInput.focus();
+          return;
+        }
+        headers['Content-Type'] = 'application/json';
+      }
+      var idem = $('[data-try-idem]', form);
+      if (idem && idem.value.trim()) { headers['Idempotency-Key'] = idem.value.trim(); }
+
+      function doSend() {
+        showError('');
+        send.disabled = true;
+        var started = performance.now();
+        fetch(path, { method: method, headers: headers, body: body, credentials: 'same-origin' })
+          .then(function (res) {
+            return res.text().then(function (text) {
+              return { status: res.status, text: text };
+            });
+          })
+          .then(function (res) {
+            send.disabled = false;
+            showResult(res.status, res.text, Math.round(performance.now() - started), location.origin + path);
+          }, function () {
+            send.disabled = false;
+            showError('无法连接服务器，请检查网络后重试');
+          });
+      }
+
+      if (method !== 'GET') {
+        askConfirm({
+          title: '发送写请求',
+          icon: '#icon-alert-triangle',
+          message: '将向 ' + location.origin + path + ' 发送 ' + method + ' 请求，这会修改服务器上的数据。',
+          confirmText: '发送'
+        }).then(function (ok) { if (ok) { doSend(); } });
+      } else {
+        doSend();
+      }
+    });
+  }
+
+  function initApiDocs() {
+    initPageTabs(API_DOC_TABS, 'start');
+    initKeyCalls();
+    bindCallsFilters();
+    initCodeTabs();
+    initTry();
   }
 
   // ---------- Tooltip ----------
@@ -1816,7 +1973,8 @@
     monitor: initMonitor,
     stats: initStats,
     dashboard: initDashboard,
-    integrations: initIntegrations
+    integrations: initIntegrations,
+    'api-docs': initApiDocs
   };
   if (inits[page]) { inits[page](); }
   if ($('#url-form')) { initUrlForm(); }

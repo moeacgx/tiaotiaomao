@@ -274,3 +274,72 @@ async fn keys_are_shown_once_and_can_be_disabled_and_deleted() {
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+async fn urls_can_be_searched_and_paged() {
+    let (app, key) = app_with_entry("api-list-filter").await;
+    for (name, slug) in [
+        ("春季活动", "spring"),
+        ("夏季活动", "summer"),
+        ("秋季活动", "autumn"),
+    ] {
+        let body = json!({
+            "name": name,
+            "link": format!("https://target.example/{slug}"),
+            "entry_domain": "go.entry.com",
+        });
+        let created = api(&app, Method::POST, "/api/v1/urls", &key, Some(body)).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.json);
+    }
+
+    // q searches the target link as well as the name
+    let one = api(&app, Method::GET, "/api/v1/urls?q=summer", &key, None).await;
+    assert_eq!(one.status, StatusCode::OK);
+    assert_eq!(one.json["total"], 1);
+    assert_eq!(one.json["items"][0]["name"], "夏季活动");
+
+    let all = api(
+        &app,
+        Method::GET,
+        "/api/v1/urls?q=target.example",
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(all.json["total"], 3);
+    assert_eq!(all.json["page"], 1);
+    assert_eq!(all.json["page_size"], 0);
+    assert_eq!(all.json["items"].as_array().unwrap().len(), 3);
+
+    // paging keeps `total` as the number of matches, not the number on this page
+    let first = api(
+        &app,
+        Method::GET,
+        "/api/v1/urls?page=1&page_size=2",
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(first.json["total"], 3);
+    assert_eq!(first.json["items"].as_array().unwrap().len(), 2);
+    let second = api(
+        &app,
+        Method::GET,
+        "/api/v1/urls?page=2&page_size=2",
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(second.json["total"], 3);
+    assert_eq!(second.json["items"].as_array().unwrap().len(), 1);
+    let beyond = api(
+        &app,
+        Method::GET,
+        "/api/v1/urls?page=9&page_size=2",
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(beyond.json["total"], 3);
+    assert_eq!(beyond.json["items"].as_array().unwrap().len(), 0);
+}
