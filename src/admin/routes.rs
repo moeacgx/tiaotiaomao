@@ -8,7 +8,8 @@ use tower_sessions::{Expiry, MemoryStore, SessionManagerLayer};
 
 use super::handlers::{self, AppState};
 use super::{
-    api_urls, api_v1, key_api, mcp_http, pages, plugin_api, plugins, stats, stats_api, update_api,
+    api_docs, api_urls, api_v1, key_api, mcp_http, pages, plugin_api, plugins, stats, stats_api,
+    update_api,
 };
 
 pub fn create_admin_router(state: AppState) -> Router {
@@ -53,6 +54,7 @@ pub fn create_admin_router(state: AppState) -> Router {
         .route("/admin/switches", get(pages::switches))
         .route("/admin/monitor", get(pages::monitor))
         .route("/admin/cloudflare", get(pages::cloudflare))
+        .route("/admin/api", get(pages::api_docs_page))
         .route("/admin/integrations", get(pages::integrations))
         // Domain pools
         .route(
@@ -172,9 +174,11 @@ pub fn create_admin_router(state: AppState) -> Router {
 }
 
 /// The routes of `/api/v1`, behind the gate: the key check, the request-id replay rule and the
-/// call log. The remote MCP makes its tool calls through this same router.
+/// call log. The remote MCP makes its tool calls through this same router. `openapi.json` is the
+/// one public route: it holds descriptions only, so it is merged in without the gate.
 pub(super) fn api_v1_router(state: AppState) -> Router {
-    Router::new()
+    let open = Router::new().route("/api/v1/openapi.json", get(api_docs::openapi));
+    let gated = Router::new()
         .route("/api/v1/context", get(api_urls::context))
         .route(
             "/api/v1/urls",
@@ -193,8 +197,8 @@ pub(super) fn api_v1_router(state: AppState) -> Router {
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             api_v1::gate,
-        ))
-        .with_state(state)
+        ));
+    open.merge(gated).with_state(state)
 }
 
 /// `POST /mcp`: the remote MCP server (Streamable HTTP)

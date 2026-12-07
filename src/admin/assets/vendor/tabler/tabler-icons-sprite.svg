@@ -345,4 +345,12 @@
   <path stroke="none" d="M0 0h24v24H0z" fill="none" />
   <path d="M4 4h16v2.172a2 2 0 0 1 -.586 1.414l-4.414 4.414v7l-6 2v-8.5l-4.48 -4.928a2 2 0 0 1 -.52 -1.345v-2.227" />
   </symbol>
+  <!-- @tabler/icons 3.54.0 icon-api sha256 e42fc38c262cc2e7616e3c962625960415b2c60e46ac0c2ad87bfca58c327955 -->
+  <symbol id="icon-api" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 13h5" />
+  <path d="M12 16v-8h3a2 2 0 0 1 2 2v1a2 2 0 0 1 -2 2h-3" />
+  <path d="M20 8v8" />
+  <path d="M9 16v-5.5a2.5 2.5 0 0 0 -5 0v5.5" />
+  </symbol>
 </svg>

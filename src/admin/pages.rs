@@ -11,6 +11,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use tower_sessions::Session;
 
+use crate::admin::api_docs_templates;
 use crate::admin::api_templates;
 use crate::admin::dashboard_templates;
 use crate::admin::handlers::{
@@ -320,7 +321,7 @@ fn split_host(raw: &str) -> (String, Option<u16>) {
 /// protocol, with `TIAOTIAOMAO_PUBLIC_SCHEME` / `TIAOTIAOMAO_PUBLIC_PORT` (old `MULTIHOP_`
 /// names still accepted) winning when set (the same settings the jump flow writes its links
 /// with).
-fn public_origin(headers: &axum::http::HeaderMap) -> String {
+pub(super) fn public_origin(headers: &axum::http::HeaderMap) -> String {
     let raw = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
@@ -366,6 +367,23 @@ pub async fn integrations(
     let origin = public_origin(&headers);
     render_page(&state, &session, "integrations", "MCP 管理", move |core| {
         Ok(api_templates::page_body(
+            &core.storage().list_api_keys()?,
+            &origin,
+        ))
+    })
+    .await
+}
+
+/// `/admin/api`: the page for programs that call `/api/v1`. The address is the caller's own site,
+/// the templates never carry a real key.
+pub async fn api_docs_page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    session: Session,
+) -> Response {
+    let origin = public_origin(&headers);
+    render_page(&state, &session, "api-docs", "API 对接", move |core| {
+        Ok(api_docs_templates::page_body(
             &core.storage().list_api_keys()?,
             &origin,
         ))

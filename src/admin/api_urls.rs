@@ -81,6 +81,10 @@ impl UrlBody {
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
     pub category: Option<i64>,
+    /// Search in the name, target link, note and short code
+    pub q: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
 }
 
 pub async fn list_urls(
@@ -90,10 +94,48 @@ pub async fn list_urls(
 ) -> Result<Json<Value>, ApiError> {
     caller.require(crate::mcp::tools::READ_URLS)?;
     let public = state.public.clone();
-    let items = state
-        .with_core(move |core| build_url_views(core.storage(), &public, query.category))
+    let ListQuery {
+        category,
+        q,
+        page,
+        page_size,
+    } = query;
+    let mut items = state
+        .with_core(move |core| build_url_views(core.storage(), &public, category))
         .await?;
-    Ok(Json(json!({ "total": items.len(), "items": items })))
+    if let Some(needle) = q
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_lowercase)
+    {
+        items.retain(|url| {
+            url.name.to_lowercase().contains(&needle)
+                || url.link.to_lowercase().contains(&needle)
+                || url
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| note.to_lowercase().contains(&needle))
+                || url
+                    .short_code
+                    .as_deref()
+                    .is_some_and(|code| code.to_lowercase().contains(&needle))
+        });
+    }
+    let total = items.len();
+    let page = page.unwrap_or(1).max(1);
+    let page_size = page_size.unwrap_or(0).clamp(0, 200);
+    if page_size > 0 {
+        let start = page.saturating_sub(1).saturating_mul(page_size) as usize;
+        items = items
+            .into_iter()
+            .skip(start)
+            .take(page_size as usize)
+            .collect();
+    }
+    Ok(Json(
+        json!({ "total": total, "page": page, "page_size": page_size, "items": items }),
+    ))
 }
 
 pub async fn create_url(

@@ -134,9 +134,11 @@ IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIA
 
 ## 对外 API 和 MCP
 
-`/api/v1` 和 `POST /mcp` 挂在后台同一个监听上（`src/admin/routes.rs`），只认 API 密钥，不认后台会话。密钥放 `Authorization: Bearer <密钥>` 或 `X-API-Key`。接口：`GET /api/v1/context`（当前密钥的名称、权限、过期时间和版本号，不含密钥）；`GET`、`POST /api/v1/urls`；`GET`、`PATCH`、`DELETE /api/v1/urls/{id}`；`POST /api/v1/urls/{id}/rotate`（body 里放 `link`，编号和短码不变，返回 `previous_link`）；`GET /api/v1/urls/{id}/stats?days=7`（1 到 366，默认 7）；`GET /api/v1/domains`。每个网址对象都带 `id`，就是 `urls.id`：自增，删除后不补号，和短码并存。错误统一 `{error:{code,message}}`：401 `unauthorized`、403 `forbidden`、404 `not_found`、409 `conflict`、422 `invalid`、400 `bad_json`。创建和修改走后台同一组函数（`handlers.rs` 的 `create_url_view`、`update_url_view`），规则只有一套；PATCH 是局部更新，没带的字段保持原值。
+`/api/v1` 和 `POST /mcp` 挂在后台同一个监听上（`src/admin/routes.rs`），只认 API 密钥，不认后台会话。密钥放 `Authorization: Bearer <密钥>` 或 `X-API-Key`。接口：`GET /api/v1/context`（当前密钥的名称、权限、过期时间和版本号，不含密钥）；`GET`、`POST /api/v1/urls`（列表支持 `q` 搜索名称、目标链接、备注和短码，`category` 按分类筛选，`page`、`page_size` 分页，`page_size` 不传或为 0 时返回全部）；`GET`、`PATCH`、`DELETE /api/v1/urls/{id}`；`POST /api/v1/urls/{id}/rotate`（body 里放 `link`，编号和短码不变，返回 `previous_link`）；`GET /api/v1/urls/{id}/stats?days=7`（1 到 366，默认 7）；`GET /api/v1/domains`；`GET /api/v1/openapi.json`（OpenAPI 3.0 文档，不需要密钥，不含密钥或业务数据，挂在 `route_layer` 之外）。每个网址对象都带 `id`，就是 `urls.id`：自增，删除后不补号，和短码并存。错误统一 `{error:{code,message}}`：401 `unauthorized`、403 `forbidden`、404 `not_found`、409 `conflict`、422 `invalid`、400 `bad_json`。创建和修改走后台同一组函数（`handlers.rs` 的 `create_url_view`、`update_url_view`），规则只有一套；PATCH 是局部更新，没带的字段保持原值。接口的路径、参数、示例和 OpenAPI 文档都由 `src/admin/api_docs.rs` 的 `ENDPOINTS` 一份数据生成，页面和文档不会对不上。
 
 密钥存在 `api_keys` 表（`src/storage/api_keys.rs`）：编号、名称、前缀、SHA-256 哈希、权限、过期时间、创建时间、最近使用时间、是否禁用。格式是 `mh_` 加 32 位随机字符，库里只存哈希，明文只在创建那一次的返回里出现，列表、页面、日志和错误信息里都没有。权限有四项：`urls:read`、`urls:write`、`stats:read`、`domains:read`，逗号分隔存一列；没带写权限的密钥碰写接口返回 403，禁用、过期和删除的密钥一律 401。旧表在启动时迁移：`PRAGMA table_info` 查缺的列，`ALTER TABLE` 补上 `permissions`（默认全部权限）和 `expires_at`，所以升级前发出的密钥继续可用。后台菜单页「MCP 管理」（`/admin/integrations`）有四个标签：MCP 接入、工具参考、调用密钥、调用记录。密钥的增删改在 `/admin/api/keys`，要登录；「MCP 地址」取请求的 `Host` 和协议，设了 `TIAOTIAOMAO_PUBLIC_SCHEME`、`TIAOTIAOMAO_PUBLIC_PORT` 时以它们为准。
+
+后台菜单「API 对接」（`/admin/api`，`src/admin/api_docs_templates.rs`）在「MCP 管理」上面，面向写程序、脚本和定时任务的开发者，不是 AI 客户端。它和「MCP 管理」共用同一套 `.mcp-tabs` 标签、卡片、徽章、复制按钮、密钥弹窗和调用记录组件：接入说明（基础地址、两种认证写法、JSON 和错误约定、幂等、权限表、网址编号）、接口参考（每条接口的参数、成功和错误示例、curl / Python requests / JavaScript fetch 三个示例）、常见场景（批量新增并保存编号、按编号定时换链接、按编号读统计、按编号编辑或删除，Python 和 curl 各一份）、在线试用（选接口、填路径参数和 JSON 请求体、粘贴密钥后从浏览器发到本站 `/api/v1`，写接口先弹页内确认框，密钥只在内存里，不写 localStorage）、调用密钥和调用记录（调用记录默认只看 API 通道）。示例里的地址取请求的 `Host` 和协议，密钥一律写成 `mh_你的密钥`；页面 HTML 里不会出现真实密钥。接口参考底部的 curl 示例已经移到这一页，「工具参考」只留一句跳转链接。
 
 每个 `/api/v1` 请求都先过 `api_v1::gate`（`src/admin/api_v1.rs`）：认密钥得到 `Caller{key_id,name,permissions,expires_at}`，处理函数用 `caller.require(权限)` 检查；带 `Idempotency-Key`（1 到 64 个字符）的写入先查重放表，同一把密钥、同一个值、24 小时内参数相同（method、路径、规范化后的 JSON 的 SHA-256 指纹一样）就返回第一次记下的结果，参数不同返回 409；最后把这次调用写进 `api_calls` 表并截取响应体。并发靠一把全局锁串行化，同一把密钥的同一个 request id 不会同时执行两次。
 
@@ -200,7 +202,7 @@ IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIA
 
 改动走独立的 JSON 接口，和只读的页面分开。新添加的根域名先是没入池，保存域名时不调用 Cloudflare，也不跑跳转引擎。删除域名只删池里的记录。
 
-后台的页面全是中文，访问 `/admin` 直接进入：已登录去数据统计页，没登录去登录页。页面有数据统计（首页）、域名池、短链、分类、浏览统计、全局开关、插件管理、拨测监测、Cloudflare 和 MCP 管理。每页页头右上角显示当前账号、版本号和「检查更新」（见「版本和程序更新」），页头左边的标题下面放各页自己的操作（比如数据统计页的日期范围和筛选）。页面是服务端渲染的，改动由页面脚本调用 JSON 接口，脚本和样式编进主程序，不用外部资源。
+后台的页面全是中文，访问 `/admin` 直接进入：已登录去数据统计页，没登录去登录页。页面有数据统计（首页）、域名池、短链、分类、浏览统计、全局开关、插件管理、拨测监测、Cloudflare、API 对接和 MCP 管理（「API 对接」排在「MCP 管理」上面）。每页页头右上角显示当前账号、版本号和「检查更新」（见「版本和程序更新」），页头左边的标题下面放各页自己的操作（比如数据统计页的日期范围和筛选）。页面是服务端渲染的，改动由页面脚本调用 JSON 接口，脚本和样式编进主程序，不用外部资源。
 
 后台和插件定时任务共用 `src/runtime.rs` 里的那一个核心（`Arc<std::sync::Mutex<Core>>`）。后台处理请求时在阻塞线程里拿锁，锁不跨 await；拨测和 Cloudflare 的手动操作用核心的插件宿主里同一份插件实例，不另建。
 
