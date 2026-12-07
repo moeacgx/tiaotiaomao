@@ -9,7 +9,7 @@ use tower_sessions::{Expiry, SessionManagerLayer};
 use super::handlers::{self, AppState};
 use super::{
     api_docs, api_urls, api_v1, key_api, mcp_http, pages, plugin_api, plugins, stats, stats_api,
-    update_api,
+    targets_api, update_api,
 };
 
 /// 登录后多久不活动就过期，默认七天
@@ -65,6 +65,7 @@ pub fn create_admin_router(state: AppState) -> Router {
         .route("/admin/urls", get(pages::urls))
         .route("/admin/urls/new", get(pages::url_new))
         .route("/admin/urls/:id/edit", get(pages::url_edit))
+        .route("/admin/targets", get(pages::targets))
         .route("/admin/categories", get(pages::categories))
         .route("/admin/categories/:id", get(pages::category_detail))
         .route("/admin/switches", get(pages::switches))
@@ -103,6 +104,10 @@ pub fn create_admin_router(state: AppState) -> Router {
             "/admin/api/urls/:id/categories/:category_id",
             delete(handlers::remove_url_from_category),
         )
+        // 目标网址的检测结果
+        .route("/admin/api/targets/status", get(targets_api::list_status))
+        .route("/admin/api/targets/check-all", post(targets_api::check_all))
+        .route("/admin/api/targets/:id/check", post(targets_api::check_one))
         // Categories
         .route(
             "/admin/api/categories",

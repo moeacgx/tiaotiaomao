@@ -39,6 +39,11 @@ pub struct UrlBody {
     transit_page_override: Option<String>,
     exit_page_override: Option<String>,
     categories: Option<Vec<i64>>,
+    /// The whole target list, in the order the targets are tried
+    targets: Option<Vec<super::handlers::TargetSpec>>,
+    target_mode: Option<String>,
+    open_mode: Option<String>,
+    prefix_length: Option<i32>,
 }
 
 impl UrlBody {
@@ -53,10 +58,15 @@ impl UrlBody {
             transit_page_override: self.transit_page_override,
             exit_page_override: self.exit_page_override,
             categories: self.categories,
+            targets: self.targets,
+            target_mode: self.target_mode,
+            open_mode: self.open_mode,
+            prefix_length: self.prefix_length,
         }
     }
 
-    /// The stored link with this body laid over it. Categories stay alone unless given.
+    /// The stored link with this body laid over it. Categories and targets stay alone unless
+    /// given: a patch that does not name them must not replace them.
     fn laid_over(self, cur: UrlRecord) -> UrlRequest {
         UrlRequest {
             name: self.name.unwrap_or(cur.name),
@@ -74,6 +84,13 @@ impl UrlBody {
                     .unwrap_or_else(|| cur.exit_page_override.to_string()),
             ),
             categories: self.categories,
+            targets: self.targets,
+            target_mode: Some(
+                self.target_mode
+                    .unwrap_or_else(|| cur.target_mode.to_string()),
+            ),
+            open_mode: Some(self.open_mode.unwrap_or_else(|| cur.open_mode.to_string())),
+            prefix_length: Some(self.prefix_length.unwrap_or(cur.prefix_length)),
         }
     }
 }

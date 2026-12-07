@@ -249,6 +249,46 @@ const P_ROTATE_LINK: Param = Param {
     values: &[],
 };
 
+const P_TARGETS: Param = Param {
+    name: "targets",
+    location: "body",
+    kind: "array",
+    required: false,
+    description: "目标网址列表，数组顺序就是尝试顺序。每一项是 {id, link, weight, enabled}：id 只在修改已有目标时带，weight 默认 100，enabled 默认 true。不传时沿用原来的目标",
+    example: "[{\"link\":\"https://a.example.com\",\"weight\":100,\"enabled\":true}]",
+    values: &[],
+};
+
+const P_TARGET_MODE: Param = Param {
+    name: "target_mode",
+    location: "body",
+    kind: "string",
+    required: false,
+    description: "打开方式：single 单网址直接跳转，auto 自动挑可用，board 展示发布页",
+    example: "single",
+    values: &["single", "auto", "board"],
+};
+
+const P_OPEN_MODE: Param = Param {
+    name: "open_mode",
+    location: "body",
+    kind: "string",
+    required: false,
+    description: "跳转方式：direct 直接打开，prefix 在被点击线路自己的根域名前加随机二级前缀（要求启用的线路全是根域名）",
+    example: "direct",
+    values: &["direct", "prefix"],
+};
+
+const P_PREFIX_LENGTH: Param = Param {
+    name: "prefix_length",
+    location: "body",
+    kind: "integer",
+    required: false,
+    description: "随机二级前缀的长度，3 到 8，默认 5",
+    example: "5",
+    values: &[],
+};
+
 const ID_PARAMS: &[Param] = &[P_ID];
 const LIST_PARAMS: &[Param] = &[P_Q, P_CATEGORY, P_PAGE, P_PAGE_SIZE];
 const STATS_PARAMS: &[Param] = &[P_ID, P_DAYS];
@@ -263,6 +303,10 @@ const CREATE_PARAMS: &[Param] = &[
     P_TRANSIT_PAGE,
     P_EXIT_PAGE,
     P_CATEGORIES,
+    P_TARGETS,
+    P_TARGET_MODE,
+    P_OPEN_MODE,
+    P_PREFIX_LENGTH,
 ];
 const PATCH_PARAMS: &[Param] = &[
     P_PATCH_NAME,
@@ -274,6 +318,10 @@ const PATCH_PARAMS: &[Param] = &[
     P_TRANSIT_PAGE,
     P_EXIT_PAGE,
     P_CATEGORIES,
+    P_TARGETS,
+    P_TARGET_MODE,
+    P_OPEN_MODE,
+    P_PREFIX_LENGTH,
 ];
 const ROTATE_PARAMS: &[Param] = &[P_ID, P_ROTATE_LINK];
 
@@ -291,7 +339,11 @@ const URL_OBJECT: &str = r#"{
   "exit_mode": "direct",
   "transit_page_override": "follow",
   "exit_page_override": "follow",
-  "categories": [{"id": 1, "name": "活动"}]
+  "categories": [{"id": 1, "name": "活动"}],
+  "targets": [{"id": 3, "link": "https://example.com/spring", "weight": 100, "enabled": true, "sort_order": 0}],
+  "target_mode": "single",
+  "open_mode": "direct",
+  "prefix_length": 5
 }"#;
 
 const ERROR_401: &str = r#"{"error":{"code":"unauthorized","message":"缺少或错误的 API 密钥（也可能已禁用或已过期）"}}"#;

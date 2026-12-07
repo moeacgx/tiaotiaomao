@@ -111,15 +111,97 @@ pub fn target_link(input: &str) -> Result<String, String> {
     if value.len() > 2048 {
         return Err("目标链接太长".to_string());
     }
+    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("目标链接不能含空格、制表符或换行，请删掉后重试".to_string());
+    }
     let rest = value
         .strip_prefix("https://")
         .or_else(|| value.strip_prefix("http://"))
         .ok_or_else(|| "目标链接必须以 http:// 或 https:// 开头".to_string())?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if host.is_empty() || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("目标链接格式不正确".to_string());
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // user@host: the host is what follows the last @
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) if p.bytes().all(|b| b.is_ascii_digit()) => (h, Some(p)),
+        _ => (host_port, None),
+    };
+    if host.is_empty() {
+        return Err("目标链接缺少域名，例如 https://example.com".to_string());
+    }
+    if port.is_some_and(str::is_empty) || port.is_some_and(|p| p.parse::<u16>().is_err()) {
+        return Err("目标链接的端口不正确".to_string());
+    }
+    if !is_complete_host(host) {
+        return Err(format!(
+            "目标链接的域名「{}」不完整或不合法，需要像 example.com 这样的完整域名",
+            host
+        ));
     }
     Ok(value.to_string())
+}
+
+/// 一个主机名：完整域名（至少两段）、IPv4、IPv6 中括号，或本机调试用的 localhost
+fn is_complete_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    if host.starts_with('[') && host.ends_with(']') {
+        return host[1..host.len() - 1]
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok();
+    }
+    let lower = host.to_ascii_lowercase();
+    let labels: Vec<&str> = lower.split('.').collect();
+    labels.len() >= 2 && labels.iter().all(|l| is_label(l))
+}
+
+/// 根域名：`example.com` 这种只有两段的地址，且没有端口、路径、查询和锚点。
+/// 「随机二级前缀」只能加在这种地址前面，`a.example.com` 这类子域名加不了。
+pub fn root_domain_target(input: &str) -> Option<String> {
+    let value = target_link(input).ok()?;
+    let rest = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))?;
+    let (authority, tail) = match rest.find(['/', '?', '#']) {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, ""),
+    };
+    if !tail.is_empty() && tail != "/" {
+        return None;
+    }
+    if authority.contains(':') || authority.contains('@') {
+        return None;
+    }
+    let lower = authority.to_ascii_lowercase();
+    let labels: Vec<&str> = lower.split('.').collect();
+    if labels.len() != 2 || !labels.iter().all(|l| is_label(l)) {
+        return None;
+    }
+    Some(lower)
+}
+
+/// 随机二级前缀的长度，3 到 8，默认 5
+pub fn prefix_length(value: Option<i32>) -> Result<i32, String> {
+    let length = value.unwrap_or(5);
+    if !(3..=8).contains(&length) {
+        return Err("二级前缀长度只能是 3 到 8".to_string());
+    }
+    Ok(length)
+}
+
+/// 目标权重，1 到 1000，默认 100
+pub fn target_weight(value: Option<i32>) -> Result<i32, String> {
+    let weight = value.unwrap_or(100);
+    if !(1..=1000).contains(&weight) {
+        return Err("权重只能是 1 到 1000 的整数".to_string());
+    }
+    Ok(weight)
 }
 
 pub fn transit_layers(value: Option<i32>) -> Result<i32, String> {
@@ -162,6 +244,56 @@ mod tests {
         assert!(target_link("ftp://example.com").is_err());
         assert!(target_link("https://").is_err());
         assert!(target_link("https://exa mple.com").is_err());
+    }
+
+    #[test]
+    fn half_written_links_are_refused() {
+        // 缺一条斜杠、缺协议、缺域名、带空格、带非法字符，都不能保存
+        assert!(target_link("https:/fafa.com").is_err());
+        assert!(target_link("https:///fafa.com").is_err());
+        assert!(target_link("fafa.com").is_err());
+        assert!(target_link("//fafa.com").is_err());
+        assert!(target_link("https://").is_err());
+        assert!(target_link("https://exa mple.com").is_err());
+        assert!(target_link("https://fafa.com/a b").is_err());
+        assert!(target_link("https://fafa..com").is_err());
+        assert!(target_link("https://-fafa.com").is_err());
+        assert!(target_link("https://fafa.com:12x/").is_err());
+        assert!(target_link("https://fafa.com/").is_ok());
+        assert!(target_link("http://fafa.com/path?q=1").is_ok());
+        assert!(target_link("https://sub.fafa.com/").is_ok());
+        assert!(target_link("http://127.0.0.1:8080/").is_ok());
+    }
+
+    #[test]
+    fn only_bare_root_domains_can_take_a_prefix() {
+        assert_eq!(
+            root_domain_target("https://a.com").as_deref(),
+            Some("a.com")
+        );
+        assert_eq!(
+            root_domain_target("http://a.com/").as_deref(),
+            Some("a.com")
+        );
+        // 子域名、带路径、带端口、带查询都不能加前缀
+        assert!(root_domain_target("https://a.example.com/").is_none());
+        assert!(root_domain_target("https://a.com/path").is_none());
+        assert!(root_domain_target("https://a.com:8080/").is_none());
+        assert!(root_domain_target("https://a.com/?q=1").is_none());
+        assert!(root_domain_target("https://sub.a.com/").is_none());
+    }
+
+    #[test]
+    fn prefix_length_and_weight_are_bounded() {
+        assert_eq!(prefix_length(None).unwrap(), 5);
+        assert_eq!(prefix_length(Some(3)).unwrap(), 3);
+        assert_eq!(prefix_length(Some(8)).unwrap(), 8);
+        assert!(prefix_length(Some(2)).is_err());
+        assert!(prefix_length(Some(9)).is_err());
+        assert_eq!(target_weight(None).unwrap(), 100);
+        assert!(target_weight(Some(1)).is_ok());
+        assert!(target_weight(Some(0)).is_err());
+        assert!(target_weight(Some(1001)).is_err());
     }
 
     #[test]

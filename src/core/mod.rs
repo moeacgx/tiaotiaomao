@@ -1,7 +1,9 @@
 mod cloudflare;
 mod jump_engine;
+mod probe;
 
 pub use jump_engine::{GlobalSwitches, JumpEngine, JumpResult, LayerType};
+pub use probe::{now_unix as probe_now, probe};
 
 use crate::plugins::{DomainColor, PluginHost};
 use crate::storage::{Storage, StorageResult};

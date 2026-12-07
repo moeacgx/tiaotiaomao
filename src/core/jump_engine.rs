@@ -67,7 +67,27 @@ impl JumpEngine {
         let url = storage
             .get_url_by_entry_and_code(entry_host, short_code)
             .map_err(|e| format!("URL not found: {}", e))?;
+        // 单网址：排在最前面的那条启用目标，没有启用的就用 `urls.link`
+        let target = storage
+            .list_targets(url.id.unwrap_or(0))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|t| t.enabled)
+            .map(|t| t.link)
+            .unwrap_or_else(|| url.link.clone());
+        self.execute_with_target(&url, &target, storage, rng, switches)
+    }
 
+    /// The same chain, but with the target already decided (自动挑可用、发布页点选、单网址
+    /// 都把选好的目标传进来)。
+    pub fn execute_with_target<R: Rng>(
+        &self,
+        url: &crate::storage::UrlRecord,
+        target_url: &str,
+        storage: &Storage,
+        rng: &mut R,
+        switches: GlobalSwitches,
+    ) -> Result<Vec<JumpResult>, String> {
         let mut results = Vec::new();
         let mut used_transit_domains = HashSet::new();
 
@@ -122,20 +142,43 @@ impl JumpEngine {
                         show_page,
                         layer_type: LayerType::Exit,
                     });
-                    // Then open target (nested implementation is for issue #4)
+                    // Then open the chosen target
                     results.push(JumpResult::OpenTarget {
-                        target_url: url.link.clone(),
+                        target_url: target_url.to_string(),
                     });
                 }
             }
         } else {
-            // No schedulable exit domain - open target directly
+            // No schedulable exit domain - open the target directly
             results.push(JumpResult::OpenTarget {
-                target_url: url.link.clone(),
+                target_url: target_url.to_string(),
             });
         }
 
         Ok(results)
+    }
+
+    /// 随机二级前缀加在这条线路自己的域名前面：`https://a.com/x` 变成
+    /// `https://afad.a.com/x`。只对根域名调用，调用方负责先用 `root_domain_target` 判定。
+    pub fn apply_prefix<R: Rng>(link: &str, length: usize, rng: &mut R) -> String {
+        let Some(rest) = link
+            .strip_prefix("https://")
+            .or_else(|| link.strip_prefix("http://"))
+        else {
+            return link.to_string();
+        };
+        let scheme_len = link.len() - rest.len();
+        let (authority, tail) = match rest.find(['/', '?', '#']) {
+            Some(index) => (&rest[..index], &rest[index..]),
+            None => (rest, ""),
+        };
+        if authority.is_empty() || authority.contains(':') || authority.contains('@') {
+            return link.to_string();
+        }
+        let prefix: String = (0..length)
+            .map(|_| rng.gen_range(b'a'..=b'z') as char)
+            .collect();
+        format!("{}{}.{}{}", &link[..scheme_len], prefix, authority, tail)
     }
 
     /// Check if a domain is schedulable
@@ -218,6 +261,7 @@ impl Default for JumpEngine {
 mod tests {
     use super::*;
     use crate::storage::{DomainPool, ExitMode, PageOverride, RootDomainRecord, UrlRecord};
+    use rand::SeedableRng;
 
     fn create_test_storage() -> Storage {
         let mut storage = Storage::in_memory().unwrap();
@@ -284,6 +328,9 @@ mod tests {
                 exit_mode: ExitMode::DirectJump,
                 transit_page_override: PageOverride::FollowGlobal,
                 exit_page_override: PageOverride::FollowGlobal,
+                target_mode: crate::storage::TargetMode::Single,
+                open_mode: crate::storage::OpenMode::Direct,
+                prefix_length: 5,
             })
             .unwrap();
 
@@ -390,6 +437,9 @@ mod tests {
                 exit_mode: ExitMode::DirectJump,
                 transit_page_override: PageOverride::FollowGlobal,
                 exit_page_override: PageOverride::FollowGlobal,
+                target_mode: crate::storage::TargetMode::Single,
+                open_mode: crate::storage::OpenMode::Direct,
+                prefix_length: 5,
             })
             .unwrap();
 
@@ -483,6 +533,9 @@ mod tests {
                 exit_mode: ExitMode::DirectJump,
                 transit_page_override: PageOverride::FollowGlobal,
                 exit_page_override: PageOverride::FollowGlobal,
+                target_mode: crate::storage::TargetMode::Single,
+                open_mode: crate::storage::OpenMode::Direct,
+                prefix_length: 5,
             })
             .unwrap();
 
@@ -579,6 +632,9 @@ mod tests {
                 exit_mode: ExitMode::DirectJump,
                 transit_page_override: PageOverride::FollowGlobal,
                 exit_page_override: PageOverride::FollowGlobal,
+                target_mode: crate::storage::TargetMode::Single,
+                open_mode: crate::storage::OpenMode::Direct,
+                prefix_length: 5,
             })
             .unwrap();
 
@@ -660,6 +716,9 @@ mod tests {
                 exit_mode: ExitMode::DirectJump,
                 transit_page_override: PageOverride::FollowGlobal,
                 exit_page_override: PageOverride::FollowGlobal,
+                target_mode: crate::storage::TargetMode::Single,
+                open_mode: crate::storage::OpenMode::Direct,
+                prefix_length: 5,
             })
             .unwrap();
 
@@ -698,5 +757,29 @@ mod tests {
             })
             .count();
         assert_eq!(transit_count, 1);
+    }
+
+    #[test]
+    fn a_prefix_goes_on_the_targets_own_domain() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let out = JumpEngine::apply_prefix("https://a.com/x?y=1", 5, &mut rng);
+        let rest = out.strip_prefix("https://").expect("scheme 不变");
+        let host = rest.split('/').next().unwrap();
+        let label = host.strip_suffix(".a.com").expect("前缀加在 a.com 前面");
+        assert_eq!(label.len(), 5);
+        assert!(label.chars().all(|c| c.is_ascii_lowercase()));
+        assert!(out.ends_with("/x?y=1"), "路径和查询保留：{}", out);
+
+        // 长度可配
+        let out = JumpEngine::apply_prefix("http://b.com", 3, &mut rng);
+        let label = out
+            .strip_prefix("http://")
+            .unwrap()
+            .split('.')
+            .next()
+            .unwrap();
+        assert_eq!(label.len(), 3);
+        // 每条线路加在自己的域名前面，不会串到别的线路
+        assert!(out.ends_with(".b.com"));
     }
 }

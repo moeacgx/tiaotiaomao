@@ -10,6 +10,7 @@
 //!
 //! Behaviour is described in `docs/spec.md` and `docs/architecture.md`.
 
+mod board;
 mod bot_detect;
 mod html;
 pub(crate) mod ip_store;
@@ -28,7 +29,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::SeedableRng;
 use tokio::sync::Mutex;
 use tower_http::trace::TraceLayer;
 
@@ -247,31 +248,351 @@ async fn public_handler(
     let segments: Vec<&str> = uri.path().split('/').filter(|s| !s.is_empty()).collect();
     let reply = match segments.as_slice() {
         [HOP_PREFIX, token, index] => hop_visit(&state.visits, &host, token, index),
-        [code] => {
-            let mut rng = StdRng::from_entropy();
-            let mut storage = state.storage.lock().await;
-            let (reply, hit) = entry_visit(
-                &storage,
-                &state.visits,
-                &state.config,
-                &host,
-                code,
-                &mut rng,
-            );
-            if let Some(hit) = hit {
-                count_visit(
-                    &mut storage,
-                    &hit,
-                    &headers,
-                    peer.map(|ConnectInfo(addr)| addr),
-                    &DayRanges::now(),
-                );
+        [code] => entry_request(&state, &host, code, None, &headers, peer.map(|c| c.0)).await,
+        // 发布页上点了一条线路：`/短码/t/编号`
+        [code, "t", raw_id] => match raw_id.parse::<i64>() {
+            Ok(id) => {
+                entry_request(&state, &host, code, Some(id), &headers, peer.map(|c| c.0)).await
             }
-            reply
-        }
+            Err(_) => Reply::not_found(),
+        },
         _ => not_found_for(&state, &host).await,
     };
     reply.into_response()
+}
+
+/// 检测结果在 30 秒内算新鲜：访问时先用缓存，过期才重新检测
+const STATUS_TTL_SECS: i64 = 30;
+
+/// 一次入口请求需要先读出来的东西。读到之后就把存储锁放掉，检测网络时不占着它。
+struct EntrySnapshot {
+    url: crate::storage::UrlRecord,
+    short_code: String,
+    targets: Vec<crate::storage::TargetRecord>,
+    switches: GlobalSwitches,
+    entry_root: String,
+}
+
+fn load_entry(
+    storage: &crate::storage::Storage,
+    host: &str,
+    code: &str,
+) -> Result<EntrySnapshot, Reply> {
+    if !is_pooled_entry_host(storage, host) {
+        return Err(host_not_in_pool());
+    }
+    let url = match storage.get_url_by_entry_and_code(host, code) {
+        Ok(url) => url,
+        Err(_) => {
+            return Err(Reply::error(
+                StatusCode::NOT_FOUND,
+                "链接不存在",
+                "这条短链不存在或已经被删除，请检查地址是否正确。",
+            ))
+        }
+    };
+    let switches = match storage.get_switches() {
+        Ok(s) => GlobalSwitches {
+            scheduling_enabled: s.dispatch,
+            transit_page_enabled: s.transit_page,
+            exit_page_enabled: s.exit_page,
+        },
+        Err(e) => {
+            tracing::error!("读取全局开关失败：{}", e);
+            return Err(internal_error());
+        }
+    };
+    let targets = storage
+        .list_targets(url.id.unwrap_or(0))
+        .unwrap_or_default();
+    // the host is `前缀.根域名`; statistics are kept per root domain
+    let entry_root = match host.split_once('.') {
+        Some((_, root)) => root.to_string(),
+        None => {
+            tracing::error!("无法从 host {} 提取入口域名", host);
+            return Err(internal_error());
+        }
+    };
+    Ok(EntrySnapshot {
+        url,
+        short_code: code.to_string(),
+        targets,
+        switches,
+        entry_root,
+    })
+}
+
+/// 30 秒内检测过的目标直接用缓存，过期的重新检测；返回每个目标的最新结果
+async fn refresh_statuses(
+    state: &PublicState,
+    targets: &[crate::storage::TargetRecord],
+) -> std::collections::HashMap<i64, crate::storage::TargetStatusRecord> {
+    use crate::storage::TargetStatusRecord;
+    let now = crate::core::probe_now();
+    let mut statuses = {
+        let storage = state.storage.lock().await;
+        storage.all_target_statuses().unwrap_or_default()
+    };
+    let stale: Vec<(i64, String)> = targets
+        .iter()
+        .filter(|t| {
+            statuses
+                .get(&t.id)
+                .map(|s| now - s.checked_at > STATUS_TTL_SECS)
+                .unwrap_or(true)
+        })
+        .map(|t| (t.id, t.link.clone()))
+        .collect();
+    if stale.is_empty() {
+        return statuses;
+    }
+    let checked: Vec<TargetStatusRecord> = tokio::task::spawn_blocking(move || {
+        stale
+            .into_iter()
+            .map(|(id, link)| {
+                let at = crate::core::probe_now();
+                crate::core::probe(&link).into_record(id, at)
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    if !checked.is_empty() {
+        let mut storage = state.storage.lock().await;
+        for record in &checked {
+            if let Err(e) = storage.save_target_status(record) {
+                tracing::warn!("保存目标检测结果失败：{}", e);
+            }
+            statuses.insert(record.target_id, record.clone());
+        }
+    }
+    statuses
+}
+
+/// 自动挑可用：权重大的先试，权重相同按拖动顺序
+fn order_by_weight(targets: &[crate::storage::TargetRecord]) -> Vec<crate::storage::TargetRecord> {
+    let mut ordered = targets.to_vec();
+    ordered.sort_by(|a, b| {
+        b.weight
+            .cmp(&a.weight)
+            .then(a.sort_order.cmp(&b.sort_order))
+    });
+    ordered
+}
+
+/// 发布页：列出启用的线路和它们的检测结果
+fn board_reply(
+    snapshot: &EntrySnapshot,
+    targets: &[crate::storage::TargetRecord],
+    statuses: &std::collections::HashMap<i64, crate::storage::TargetStatusRecord>,
+) -> Reply {
+    let lines: Vec<board::BoardLine> = targets
+        .iter()
+        .filter(|t| t.enabled)
+        .map(|t| {
+            let status = statuses.get(&t.id);
+            board::BoardLine {
+                target_id: t.id,
+                host: board::host_of(&t.link),
+                link: t.link.clone(),
+                status: status
+                    .map(|s| s.status)
+                    .unwrap_or(crate::storage::TargetHealth::None),
+                latency_ms: status.and_then(|s| s.latency_ms),
+            }
+        })
+        .collect();
+    Reply::Html(
+        StatusCode::OK,
+        board::board_page(
+            &snapshot.url.name,
+            &snapshot.short_code,
+            &lines,
+            " · 刚刚更新",
+        ),
+    )
+}
+
+/// 一次入口请求：认入口、找短链、按打开方式选目标，再走原来的中转和出口。
+async fn entry_request(
+    state: &PublicState,
+    host: &str,
+    code: &str,
+    chosen: Option<i64>,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> Reply {
+    let snapshot = {
+        let storage = state.storage.lock().await;
+        match load_entry(&storage, host, code) {
+            Ok(snapshot) => snapshot,
+            Err(reply) => return reply,
+        }
+    };
+    use crate::storage::{OpenMode, TargetMode};
+
+    let enabled: Vec<crate::storage::TargetRecord> = snapshot
+        .targets
+        .iter()
+        .filter(|t| t.enabled)
+        .cloned()
+        .collect();
+
+    let chosen_target = match chosen {
+        Some(id) => match enabled.iter().find(|t| t.id == id) {
+            Some(target) => Some(target.clone()),
+            None => {
+                return Reply::error(
+                    StatusCode::NOT_FOUND,
+                    "线路不存在",
+                    "这条线路不存在或已经停用，请重新打开短链。",
+                )
+            }
+        },
+        None => None,
+    };
+
+    // 发布页：不跳转，展示全部线路
+    if chosen_target.is_none() && snapshot.url.target_mode == TargetMode::Board {
+        let statuses = refresh_statuses(state, &enabled).await;
+        return board_reply(&snapshot, &enabled, &statuses);
+    }
+
+    let target = match (&snapshot.url.target_mode, chosen_target) {
+        (_, Some(target)) => target,
+        (TargetMode::Single, None) => {
+            enabled
+                .first()
+                .cloned()
+                .unwrap_or_else(|| crate::storage::TargetRecord {
+                    id: 0,
+                    url_id: snapshot.url.id.unwrap_or(0),
+                    link: snapshot.url.link.clone(),
+                    weight: 100,
+                    enabled: true,
+                    sort_order: 0,
+                    created_at: 0,
+                })
+        }
+        (TargetMode::Auto, None) | (TargetMode::Board, None) => {
+            let ordered = order_by_weight(&enabled);
+            let statuses = refresh_statuses(state, &ordered).await;
+            match ordered.iter().find(|t| {
+                statuses
+                    .get(&t.id)
+                    .map(|s| s.status.usable())
+                    .unwrap_or(false)
+            }) {
+                Some(target) => target.clone(),
+                // 全都不可用：回到发布页兜底
+                None => return board_reply(&snapshot, &enabled, &statuses),
+            }
+        }
+    };
+
+    let mut rng = StdRng::from_entropy();
+    let target_link = if snapshot.url.open_mode == OpenMode::Prefix {
+        JumpEngine::apply_prefix(
+            &target.link,
+            snapshot.url.prefix_length.max(3) as usize,
+            &mut rng,
+        )
+    } else {
+        target.link.clone()
+    };
+
+    let (reply, hit) = plan_jump(state, &snapshot, &target_link, &mut rng).await;
+    if let Some(hit) = hit {
+        let mut storage = state.storage.lock().await;
+        count_visit(&mut storage, &hit, headers, peer, &DayRanges::now());
+    }
+    reply
+}
+
+/// 选好目标之后走原来的中转和出口链条
+async fn plan_jump(
+    state: &PublicState,
+    snapshot: &EntrySnapshot,
+    target_link: &str,
+    rng: &mut StdRng,
+) -> (Reply, Option<EntryHit>) {
+    if !is_web_url(target_link) {
+        return (
+            Reply::error(
+                StatusCode::BAD_GATEWAY,
+                "目标链接无效",
+                "这条短链的目标不是有效的网页地址，请联系管理员。",
+            ),
+            None,
+        );
+    }
+    let storage = state.storage.lock().await;
+    let results = match JumpEngine::new().execute_with_target(
+        &snapshot.url,
+        target_link,
+        &storage,
+        rng,
+        snapshot.switches,
+    ) {
+        Ok(results) => results,
+        Err(e) => {
+            tracing::error!("跳转引擎执行失败：{}", e);
+            return (internal_error(), None);
+        }
+    };
+
+    let hostnames: Vec<&str> = results
+        .iter()
+        .filter_map(|r| match r {
+            JumpResult::Continue { hostname, .. } => Some(hostname.as_str()),
+            JumpResult::OpenTarget { .. } => None,
+        })
+        .collect();
+
+    let hit = |id: Option<i64>| counted(id, snapshot.entry_root.clone());
+
+    // every layer skipped: straight to the target
+    if hostnames.is_empty() {
+        return (
+            Reply::Redirect(target_link.to_string()),
+            hit(snapshot.url.id),
+        );
+    }
+
+    let token = VisitStore::new_token(rng);
+    let actions =
+        PageLayer::new().plan_actions(&results, snapshot.url.exit_mode, &|index, hostname| {
+            state.config.hop_url(hostname, &token, index)
+        });
+    if hostnames.len() != actions.len() {
+        tracing::error!(
+            "页面层动作数（{}）和跳转数（{}）对不上",
+            actions.len(),
+            hostnames.len()
+        );
+        return (internal_error(), None);
+    }
+
+    let first_url = state.config.hop_url(hostnames[0], &token, 0);
+    let hops = hostnames
+        .into_iter()
+        .zip(actions)
+        .map(|(hostname, action)| Hop {
+            hostname: hostname.to_string(),
+            action,
+        })
+        .collect();
+    if !state.visits.insert(token, hops) {
+        return (
+            Reply::error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "访问人数过多",
+                "现在的访问量太大，请稍后再试。",
+            ),
+            None,
+        );
+    }
+    (Reply::Redirect(first_url), hit(snapshot.url.id))
 }
 
 /// A valid entry visit: the host was a pooled entry, the short code matched, and the reply is a
@@ -370,120 +691,6 @@ fn is_pooled_entry_host(storage: &Storage, host: &str) -> bool {
         }
         Err(_) => false,
     }
-}
-
-/// First step of a visit: `前缀.入口域名/短码`
-/// The second value is set when the reply is a redirect, which is what makes it a counted visit.
-fn entry_visit<R: Rng>(
-    storage: &Storage,
-    visits: &VisitStore,
-    config: &PublicConfig,
-    host: &str,
-    code: &str,
-    rng: &mut R,
-) -> (Reply, Option<EntryHit>) {
-    if !is_pooled_entry_host(storage, host) {
-        return (host_not_in_pool(), None);
-    }
-    let url = match storage.get_url_by_entry_and_code(host, code) {
-        Ok(url) => url,
-        Err(_) => {
-            return (
-                Reply::error(
-                    StatusCode::NOT_FOUND,
-                    "链接不存在",
-                    "这条短链不存在或已经被删除，请检查地址是否正确。",
-                ),
-                None,
-            )
-        }
-    };
-    if !is_web_url(&url.link) {
-        return (
-            Reply::error(
-                StatusCode::BAD_GATEWAY,
-                "目标链接无效",
-                "这条短链的目标不是有效的网页地址，请联系管理员。",
-            ),
-            None,
-        );
-    }
-    let switches = match storage.get_switches() {
-        Ok(s) => GlobalSwitches {
-            scheduling_enabled: s.dispatch,
-            transit_page_enabled: s.transit_page,
-            exit_page_enabled: s.exit_page,
-        },
-        Err(e) => {
-            tracing::error!("读取全局开关失败：{}", e);
-            return (internal_error(), None);
-        }
-    };
-
-    let results = match JumpEngine::new().execute(host, code, storage, rng, switches) {
-        Ok(results) => results,
-        Err(e) => {
-            tracing::error!("跳转引擎执行失败：{}", e);
-            return (internal_error(), None);
-        }
-    };
-
-    let hostnames: Vec<&str> = results
-        .iter()
-        .filter_map(|r| match r {
-            JumpResult::Continue { hostname, .. } => Some(hostname.as_str()),
-            JumpResult::OpenTarget { .. } => None,
-        })
-        .collect();
-
-    // the host is `前缀.根域名`; statistics are kept per root domain
-    let entry_domain = match host.split_once('.') {
-        Some((_, root)) => root.to_string(),
-        None => {
-            tracing::error!("无法从 host {} 提取入口域名", host);
-            return (internal_error(), None);
-        }
-    };
-
-    // every layer skipped: straight to the target
-    if hostnames.is_empty() {
-        let hit = counted(url.id, entry_domain);
-        return (Reply::Redirect(url.link), hit);
-    }
-
-    let token = VisitStore::new_token(rng);
-    let actions = PageLayer::new().plan_actions(&results, url.exit_mode, &|index, hostname| {
-        config.hop_url(hostname, &token, index)
-    });
-    if hostnames.len() != actions.len() {
-        tracing::error!(
-            "页面层动作数（{}）和跳转数（{}）对不上",
-            actions.len(),
-            hostnames.len()
-        );
-        return (internal_error(), None);
-    }
-
-    let first_url = config.hop_url(hostnames[0], &token, 0);
-    let hops = hostnames
-        .into_iter()
-        .zip(actions)
-        .map(|(hostname, action)| Hop {
-            hostname: hostname.to_string(),
-            action,
-        })
-        .collect();
-    if !visits.insert(token, hops) {
-        return (
-            Reply::error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "访问人数过多",
-                "现在的访问量太大，请稍后再试。",
-            ),
-            None,
-        );
-    }
-    (Reply::Redirect(first_url), counted(url.id, entry_domain))
 }
 
 fn counted(url_id: Option<i64>, entry_root: String) -> Option<EntryHit> {

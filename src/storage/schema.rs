@@ -35,7 +35,43 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
             transit_layers INTEGER NOT NULL DEFAULT 2 CHECK(transit_layers >= 0),
             exit_mode TEXT NOT NULL DEFAULT 'direct' CHECK(exit_mode IN ('direct', 'nested')),
             transit_page_override TEXT NOT NULL DEFAULT 'follow' CHECK(transit_page_override IN ('follow', 'on', 'off')),
-            exit_page_override TEXT NOT NULL DEFAULT 'follow' CHECK(exit_page_override IN ('follow', 'on', 'off'))
+            exit_page_override TEXT NOT NULL DEFAULT 'follow' CHECK(exit_page_override IN ('follow', 'on', 'off')),
+            target_mode TEXT NOT NULL DEFAULT 'single' CHECK(target_mode IN ('single', 'auto', 'board')),
+            open_mode TEXT NOT NULL DEFAULT 'direct' CHECK(open_mode IN ('direct', 'prefix')),
+            prefix_length INTEGER NOT NULL DEFAULT 5
+        )",
+        [],
+    )?;
+
+    // Targets of a short link: one row per target address. `urls.link` mirrors the first row.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS url_targets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            url_id INTEGER NOT NULL,
+            link TEXT NOT NULL,
+            weight INTEGER NOT NULL DEFAULT 100,
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (url_id) REFERENCES urls(id) ON DELETE CASCADE
+        )",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_url_targets_url ON url_targets(url_id, sort_order)",
+        [],
+    )?;
+
+    // Latest probe result of one target; one row per target, replaced on every check
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS target_status (
+            target_id INTEGER PRIMARY KEY,
+            status TEXT NOT NULL,
+            http_status INTEGER,
+            latency_ms INTEGER,
+            checked_at INTEGER NOT NULL,
+            error TEXT,
+            FOREIGN KEY (target_id) REFERENCES url_targets(id) ON DELETE CASCADE
         )",
         [],
     )?;
@@ -114,6 +150,7 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
 
     super::visits::init_tables(conn)?;
     migrate_cloudflare_metadata(conn)?;
+    migrate_url_targets(conn)?;
     super::admin_ext::init_tables(conn)?;
     super::api_keys::init_tables(conn)?;
     init_plugin_tables(conn)?;
@@ -202,6 +239,62 @@ fn migrate_plugin_setting_keys(conn: &Connection) -> SqlResult<()> {
     conn.execute(
         "UPDATE OR IGNORE plugin_settings SET key = ?2 || substr(key, 10) WHERE substr(key, 1, 9) = ?1",
         (OLD, NEW),
+    )?;
+    Ok(())
+}
+
+/// Databases created before a short link could hold several targets get the new columns added in
+/// place, and every existing `urls.link` becomes the first target of its short link. Running it
+/// again changes nothing, so a restart never duplicates a target.
+fn migrate_url_targets(conn: &Connection) -> SqlResult<()> {
+    const COLUMNS: [(&str, &str); 3] = [
+        ("target_mode", "TEXT NOT NULL DEFAULT 'single'"),
+        ("open_mode", "TEXT NOT NULL DEFAULT 'direct'"),
+        ("prefix_length", "INTEGER NOT NULL DEFAULT 5"),
+    ];
+    let mut existing: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(urls)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        for name in names {
+            existing.push(name?);
+        }
+    }
+    for (name, definition) in COLUMNS {
+        if !existing.iter().any(|c| c == name) {
+            conn.execute(
+                &format!("ALTER TABLE urls ADD COLUMN {} {}", name, definition),
+                [],
+            )?;
+        }
+    }
+
+    // every short link that has no target yet gets its current link as the first one.
+    // 极旧的库可能连 `link` 列都没有（例如只建了 urls(id, name)），那种库没有可迁移的
+    // 目标，跳过即可，不能让启动失败。
+    let has_link = {
+        let mut stmt = conn.prepare("PRAGMA table_info(urls)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let mut found = false;
+        for name in names {
+            if name? == "link" {
+                found = true;
+            }
+        }
+        found
+    };
+    if !has_link {
+        return Ok(());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "INSERT INTO url_targets (url_id, link, weight, enabled, sort_order, created_at)
+         SELECT id, link, 100, 1, 0, ?1 FROM urls
+         WHERE id NOT IN (SELECT url_id FROM url_targets)",
+        [now],
     )?;
     Ok(())
 }

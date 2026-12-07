@@ -489,6 +489,9 @@ mod tests {
             exit_mode: ExitMode::DirectJump,
             transit_page_override: PageOverride::FollowGlobal,
             exit_page_override: PageOverride::FollowGlobal,
+            target_mode: crate::storage::TargetMode::Single,
+            open_mode: crate::storage::OpenMode::Direct,
+            prefix_length: 5,
         };
 
         let url_id = storage.create_url(url).unwrap();
@@ -528,6 +531,9 @@ mod tests {
             exit_mode: ExitMode::Nested,
             transit_page_override: PageOverride::ForceOn,
             exit_page_override: PageOverride::ForceOff,
+            target_mode: crate::storage::TargetMode::Single,
+            open_mode: crate::storage::OpenMode::Direct,
+            prefix_length: 5,
         };
         let url_id = storage.create_url(url).unwrap();
 
@@ -575,6 +581,9 @@ mod tests {
                 exit_mode: ExitMode::default(),
                 transit_page_override: PageOverride::default(),
                 exit_page_override: PageOverride::default(),
+                target_mode: crate::storage::TargetMode::Single,
+                open_mode: crate::storage::OpenMode::Direct,
+                prefix_length: 5,
             })
             .unwrap();
 

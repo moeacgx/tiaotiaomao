@@ -427,6 +427,9 @@ mod tests {
                         exit_mode: ExitMode::DirectJump,
                         transit_page_override: PageOverride::FollowGlobal,
                         exit_page_override: PageOverride::FollowGlobal,
+                        target_mode: crate::storage::TargetMode::Single,
+                        open_mode: crate::storage::OpenMode::Direct,
+                        prefix_length: 5,
                     })
                     .unwrap()
             })

@@ -2,6 +2,7 @@ mod admin_ext;
 mod api_calls;
 mod api_keys;
 mod schema;
+mod targets;
 mod types;
 mod visit_ext;
 mod visits;
@@ -13,6 +14,7 @@ pub use api_calls::{ApiCall, ApiCallFilter, Replay};
 pub use api_keys::hash_key;
 pub use api_keys::{ApiKeyRecord, ALL_PERMISSIONS};
 pub use schema::initialize_schema;
+pub use targets::{TargetInput, TargetRow};
 pub use types::*;
 pub use visit_ext::{EventFilter, VisitEventRow};
 pub use visits::{Bucket, PeriodStats, VisitKind, VisitRecord};
@@ -29,6 +31,8 @@ pub enum StorageError {
     DomainNotFound(String),
     #[error("URL not found: {0}")]
     UrlNotFound(i64),
+    #[error("Target not found: {0}")]
+    TargetNotFound(i64),
     #[error("Category not found: {0}")]
     CategoryNotFound(i64),
     #[error("Domain already exists in another pool: {0}")]
@@ -225,16 +229,18 @@ impl Storage {
     /// Create a URL record
     ///
     /// The short link is fixed here: the URL gets a random short code under its entry host.
+    /// The first target is written at the same time, so every short link has one.
     pub fn create_url(&mut self, url: UrlRecord) -> StorageResult<i64> {
         let id = self.insert_url_row(&url)?;
+        self.sync_first_target_from_link(id, &url.link)?;
         self.ensure_short_code(id, &url.entry_domain)?;
         Ok(id)
     }
 
     fn insert_url_row(&mut self, url: &UrlRecord) -> StorageResult<i64> {
         self.conn.execute(
-            "INSERT INTO urls (name, link, note, entry_domain, transit_layers, exit_mode, transit_page_override, exit_page_override)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO urls (name, link, note, entry_domain, transit_layers, exit_mode, transit_page_override, exit_page_override, target_mode, open_mode, prefix_length)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             (
                 &url.name,
                 &url.link,
@@ -244,6 +250,9 @@ impl Storage {
                 url.exit_mode.to_string(),
                 url.transit_page_override.to_string(),
                 url.exit_page_override.to_string(),
+                url.target_mode.to_string(),
+                url.open_mode.to_string(),
+                url.prefix_length,
             ),
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -254,7 +263,7 @@ impl Storage {
     pub fn update_url(&mut self, url: UrlRecord) -> StorageResult<()> {
         let id = url.id.ok_or(StorageError::UrlNotFound(0))?;
         let rows = self.conn.execute(
-            "UPDATE urls SET name = ?2, link = ?3, note = ?4, entry_domain = ?5, transit_layers = ?6, exit_mode = ?7, transit_page_override = ?8, exit_page_override = ?9
+            "UPDATE urls SET name = ?2, link = ?3, note = ?4, entry_domain = ?5, transit_layers = ?6, exit_mode = ?7, transit_page_override = ?8, exit_page_override = ?9, target_mode = ?10, open_mode = ?11, prefix_length = ?12
              WHERE id = ?1",
             (
                 id,
@@ -266,11 +275,16 @@ impl Storage {
                 url.exit_mode.to_string(),
                 url.transit_page_override.to_string(),
                 url.exit_page_override.to_string(),
+                url.target_mode.to_string(),
+                url.open_mode.to_string(),
+                url.prefix_length,
             ),
         )?;
         if rows == 0 {
             return Err(StorageError::UrlNotFound(id));
         }
+        // the first target follows `urls.link`, so a changed link is a changed first target
+        self.sync_first_target_from_link(id, &url.link)?;
         self.ensure_short_code(id, &url.entry_domain)?;
         Ok(())
     }
@@ -279,7 +293,7 @@ impl Storage {
     pub fn get_url(&self, id: i64) -> StorageResult<UrlRecord> {
         self.conn
             .query_row(
-                "SELECT id, name, link, note, entry_domain, transit_layers, exit_mode, transit_page_override, exit_page_override
+                "SELECT id, name, link, note, entry_domain, transit_layers, exit_mode, transit_page_override, exit_page_override, target_mode, open_mode, prefix_length
                  FROM urls WHERE id = ?1",
                 [id],
                 |row| {
@@ -293,6 +307,9 @@ impl Storage {
                         exit_mode: row.get::<_, String>(6)?.parse().unwrap(),
                         transit_page_override: row.get::<_, String>(7)?.parse().unwrap(),
                         exit_page_override: row.get::<_, String>(8)?.parse().unwrap(),
+                        target_mode: row.get::<_, String>(9)?.parse().unwrap_or_default(),
+                        open_mode: row.get::<_, String>(10)?.parse().unwrap_or_default(),
+                        prefix_length: row.get(11)?,
                     })
                 },
             )
@@ -302,7 +319,7 @@ impl Storage {
     /// List all URLs
     pub fn list_urls(&self) -> StorageResult<Vec<UrlRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, link, note, entry_domain, transit_layers, exit_mode, transit_page_override, exit_page_override
+            "SELECT id, name, link, note, entry_domain, transit_layers, exit_mode, transit_page_override, exit_page_override, target_mode, open_mode, prefix_length
              FROM urls ORDER BY id",
         )?;
         let urls = stmt
@@ -317,6 +334,9 @@ impl Storage {
                     exit_mode: row.get::<_, String>(6)?.parse().unwrap(),
                     transit_page_override: row.get::<_, String>(7)?.parse().unwrap(),
                     exit_page_override: row.get::<_, String>(8)?.parse().unwrap(),
+                    target_mode: row.get::<_, String>(9)?.parse().unwrap_or_default(),
+                    open_mode: row.get::<_, String>(10)?.parse().unwrap_or_default(),
+                    prefix_length: row.get(11)?,
                 })
             })?
             .collect::<SqlResult<Vec<_>>>()?;
@@ -435,6 +455,9 @@ impl Storage {
                     exit_mode: row.get::<_, String>(6)?.parse().unwrap(),
                     transit_page_override: row.get::<_, String>(7)?.parse().unwrap(),
                     exit_page_override: row.get::<_, String>(8)?.parse().unwrap(),
+                    target_mode: crate::storage::TargetMode::Single,
+                    open_mode: crate::storage::OpenMode::Direct,
+                    prefix_length: 5,
                 })
             })?
             .collect::<SqlResult<Vec<_>>>()?;

@@ -430,6 +430,16 @@ pub struct CategoryRef {
     pub name: String,
 }
 
+/// One target address of a short link, as the admin sees it
+#[derive(Debug, Serialize)]
+pub struct TargetView {
+    pub id: i64,
+    pub link: String,
+    pub weight: i32,
+    pub enabled: bool,
+    pub sort_order: i32,
+}
+
 /// A short link as the admin sees it
 #[derive(Debug, Serialize)]
 pub struct UrlView {
@@ -453,6 +463,13 @@ pub struct UrlView {
     pub transit_page_override: String,
     pub exit_page_override: String,
     pub categories: Vec<CategoryRef>,
+    /// Targets in the order they are tried
+    pub targets: Vec<TargetView>,
+    /// single / auto / board
+    pub target_mode: String,
+    /// direct / prefix
+    pub open_mode: String,
+    pub prefix_length: i32,
 }
 
 /// The lookups that are the same for every row of a list of short links
@@ -461,6 +478,7 @@ struct UrlLookups {
     categories: HashMap<i64, Vec<CategoryRecord>>,
     /// Entry host (`前缀.根域名`) -> whether the root domain is pooled
     entry_pooled: HashMap<String, bool>,
+    targets: HashMap<i64, Vec<crate::storage::TargetRecord>>,
 }
 
 fn url_lookups(storage: &Storage) -> Result<UrlLookups, AdminError> {
@@ -472,10 +490,15 @@ fn url_lookups(storage: &Storage) -> Result<UrlLookups, AdminError> {
                 .map(|p| (format!("{}.{}", p, d.root_domain), d.pooled))
         })
         .collect();
+    let mut targets: HashMap<i64, Vec<crate::storage::TargetRecord>> = HashMap::new();
+    for row in storage.target_rows()? {
+        targets.entry(row.url_id).or_default().push(row.target);
+    }
     Ok(UrlLookups {
         codes: storage.all_short_codes()?,
         categories: storage.url_category_map()?,
         entry_pooled,
+        targets,
     })
 }
 
@@ -510,6 +533,19 @@ fn to_url_view(url: UrlRecord, public: &PublicConfig, lookups: &mut UrlLookups) 
                 name: c.name,
             })
             .collect(),
+        targets: lookups
+            .targets
+            .remove(&id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| TargetView {
+                id: t.id,
+                link: t.link,
+                weight: t.weight,
+                enabled: t.enabled,
+                sort_order: t.sort_order,
+            })
+            .collect(),
         name: url.name,
         link: url.link,
         note: url.note,
@@ -518,6 +554,9 @@ fn to_url_view(url: UrlRecord, public: &PublicConfig, lookups: &mut UrlLookups) 
         exit_mode: url.exit_mode.to_string(),
         transit_page_override: url.transit_page_override.to_string(),
         exit_page_override: url.exit_page_override.to_string(),
+        target_mode: url.target_mode.to_string(),
+        open_mode: url.open_mode.to_string(),
+        prefix_length: url.prefix_length,
     }
 }
 
@@ -579,6 +618,19 @@ pub async fn get_url(
     Ok(Json(view))
 }
 
+/// One target as the form sends it. `id` is set when the row already existed, so its probe
+/// result survives the save; the array order is the order the targets are tried in.
+#[derive(Debug, Deserialize)]
+pub struct TargetSpec {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub link: String,
+    #[serde(default)]
+    pub weight: Option<i32>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
 /// Body of create and update. On update a missing `categories` leaves the categories alone.
 /// There is no short code in it: the system issues the code when the link is created, and the
 /// code never changes (`docs/spec.md`).
@@ -593,6 +645,11 @@ pub struct UrlRequest {
     pub transit_page_override: Option<String>,
     pub exit_page_override: Option<String>,
     pub categories: Option<Vec<i64>>,
+    /// The whole target list. Missing on update means "keep the stored targets".
+    pub targets: Option<Vec<TargetSpec>>,
+    pub target_mode: Option<String>,
+    pub open_mode: Option<String>,
+    pub prefix_length: Option<i32>,
 }
 
 fn parse_choice<T: std::str::FromStr>(
@@ -660,21 +717,89 @@ pub(super) fn validate_url_request(
             "follow",
             "出口页面设置",
         )?,
+        target_mode: parse_choice::<crate::storage::TargetMode>(
+            req.target_mode.as_deref(),
+            "single",
+            "打开方式",
+        )?,
+        open_mode: parse_choice::<crate::storage::OpenMode>(
+            req.open_mode.as_deref(),
+            "direct",
+            "跳转方式",
+        )?,
+        prefix_length: validate::prefix_length(req.prefix_length)
+            .map_err(AdminError::InvalidInput)?,
     })
 }
 
-/// Validate and create a short link with its categories; shared by the admin and `/api/v1`
+/// The target list a save writes: the rows the form sent, or the single target from `link`.
+fn validate_targets(
+    record: &UrlRecord,
+    req: &UrlRequest,
+) -> Result<Vec<crate::storage::TargetInput>, AdminError> {
+    let specs: Vec<crate::storage::TargetInput> = match &req.targets {
+        Some(list) => {
+            if list.is_empty() {
+                return Err(AdminError::InvalidInput("至少填一条目标网址".to_string()));
+            }
+            let mut out = Vec::with_capacity(list.len());
+            for (index, spec) in list.iter().enumerate() {
+                let link = validate::target_link(&spec.link).map_err(|message| {
+                    AdminError::InvalidInput(format!("第 {} 条目标网址{}", index + 1, message))
+                })?;
+                out.push(crate::storage::TargetInput {
+                    id: spec.id,
+                    link,
+                    weight: validate::target_weight(spec.weight)
+                        .map_err(AdminError::InvalidInput)?,
+                    enabled: spec.enabled.unwrap_or(true),
+                });
+            }
+            out
+        }
+        None => vec![crate::storage::TargetInput {
+            id: None,
+            link: record.link.clone(),
+            weight: 100,
+            enabled: true,
+        }],
+    };
+
+    // 随机二级前缀只能加在根域名前面。服务端也拒绝：启用的线路里有一条不是根域名就不行。
+    if record.open_mode == crate::storage::OpenMode::Prefix {
+        let blockers: Vec<&str> = specs
+            .iter()
+            .filter(|t| t.enabled && validate::root_domain_target(&t.link).is_none())
+            .map(|t| t.link.as_str())
+            .collect();
+        if !blockers.is_empty() {
+            return Err(AdminError::InvalidInput(format!(
+                "随机二级前缀只能用在根域名上，下面这些启用的线路不是根域名（有子域名或带路径）：{}。请改成根域名，或改用直接打开",
+                blockers.join("、")
+            )));
+        }
+    }
+    Ok(specs)
+}
+
+/// Validate and create a short link with its categories and targets; shared by the admin and
+/// `/api/v1`
 pub(super) fn create_url_view(
     storage: &mut Storage,
     public: &PublicConfig,
     req: &UrlRequest,
 ) -> Result<UrlView, AdminError> {
     let record = validate_url_request(storage, None, req)?;
+    let targets = validate_targets(&record, req)?;
     if let Some(ids) = &req.categories {
         check_categories_exist(storage, ids)?;
     }
     // the storage layer issues the short code as part of creating the link
     let id = storage.create_url(record)?;
+    if let Err(e) = storage.replace_targets(id, &targets) {
+        let _ = storage.delete_url(id);
+        return Err(e.into());
+    }
     if let Some(ids) = &req.categories {
         if let Err(e) = storage.set_url_categories(id, ids) {
             // do not leave a half-made link behind
@@ -694,11 +819,20 @@ pub(super) fn update_url_view(
 ) -> Result<UrlView, AdminError> {
     storage.get_url(id)?;
     let record = validate_url_request(storage, Some(id), req)?;
+    // 没有带 targets 时保留原来的列表，不能把已有多条目标清成一条
+    let targets = if req.targets.is_some() {
+        Some(validate_targets(&record, req)?)
+    } else {
+        None
+    };
     if let Some(ids) = &req.categories {
         check_categories_exist(storage, ids)?;
     }
     // moving to another entry makes the storage layer issue a code under the new one
     storage.update_url(record)?;
+    if let Some(targets) = targets {
+        storage.replace_targets(id, &targets)?;
+    }
     if let Some(ids) = &req.categories {
         storage.set_url_categories(id, ids)?;
     }
