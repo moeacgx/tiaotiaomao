@@ -132,6 +132,9 @@ async fn serve() {
     // 两个连接指向同一个 SQLite 文件，写入互相等待，不会失败。
     let web_storage = storage::Storage::open(&storage_path).expect("无法打开数据库");
     let plugin_storage = storage::Storage::open(&storage_path).expect("无法为插件打开数据库");
+    // 后台登录会话也存在这个库里，重启后仍然有效（内置更新会重启服务）
+    let session_store =
+        admin::SqliteSessionStore::open(&storage_path).expect("无法打开后台会话存储");
 
     // 管理员账号：ADMIN_USERNAME 默认 admin，ADMIN_PASSWORD 必须设置
     let admin_username = env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".to_string());
@@ -157,6 +160,7 @@ async fn serve() {
         core,
         auth,
         server::PublicConfig::from_env(),
+        session_store,
     );
 
     tracing::info!("服务已启动：http://{}（后台在 /admin/login）", addr);

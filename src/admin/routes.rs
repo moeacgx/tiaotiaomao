@@ -4,7 +4,7 @@ use axum::{
 };
 use time::Duration as SignedDuration;
 use tower_http::trace::TraceLayer;
-use tower_sessions::{Expiry, MemoryStore, SessionManagerLayer};
+use tower_sessions::{Expiry, SessionManagerLayer};
 
 use super::handlers::{self, AppState};
 use super::{
@@ -12,9 +12,21 @@ use super::{
     update_api,
 };
 
+/// 登录后多久不活动就过期，默认七天
+pub const DEFAULT_SESSION_HOURS: u64 = 168;
+
+/// 会话有效期（小时）：`TIAOTIAOMAO_SESSION_HOURS`，旧名 `MULTIHOP_SESSION_HOURS` 仍然有效。
+/// 没设、写错或写成 0 时用默认的七天。
+pub fn session_hours() -> u64 {
+    crate::env_compat::var("TIAOTIAOMAO_SESSION_HOURS")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|hours| *hours > 0)
+        .unwrap_or(DEFAULT_SESSION_HOURS)
+}
+
 pub fn create_admin_router(state: AppState) -> Router {
-    // Create session store
-    let session_store = MemoryStore::default();
+    // 会话存在程序自己的库里：服务重启后同一张 cookie 仍然有效
+    let session_store = state.sessions.clone();
 
     // Read secure cookie setting from environment (default true)
     let secure_cookie = std::env::var("ADMIN_COOKIE_SECURE")
@@ -22,10 +34,14 @@ pub fn create_admin_router(state: AppState) -> Router {
         .and_then(|v| v.parse::<bool>().ok())
         .unwrap_or(true);
 
+    let hours = session_hours();
     let session_layer = SessionManagerLayer::new(session_store)
         .with_secure(secure_cookie)
         .with_same_site(tower_sessions::cookie::SameSite::Lax)
-        .with_expiry(Expiry::OnInactivity(SignedDuration::seconds(3600))); // 1 hour
+        .with_path("/admin")
+        .with_expiry(Expiry::OnInactivity(SignedDuration::hours(
+            hours.min(i64::MAX as u64 / 3600) as i64,
+        )));
 
     Router::new()
         // Entry: the overview when logged in, the login page otherwise

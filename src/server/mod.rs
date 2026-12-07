@@ -120,15 +120,17 @@ pub struct PublicState {
 ///
 /// `storage` is the jump flow's own connection. The admin works through `core`, the same core
 /// (and so the same plugin instances) the plugin timers of `runtime.rs` use. Both connections
-/// point at one database file.
+/// point at one database file, and `sessions` is the admin login session store on that same file.
 pub fn build_app(
     storage: Arc<Mutex<Storage>>,
     core: SharedCore,
     auth: AdminAuth,
     config: PublicConfig,
+    sessions: crate::admin::SqliteSessionStore,
 ) -> Router {
     let config = Arc::new(config);
-    let admin = crate::admin::create_admin_router(AppState::new(core, auth, config.clone()));
+    let admin =
+        crate::admin::create_admin_router(AppState::new(core, auth, config.clone(), sessions));
     let public = public_router(PublicState {
         storage,
         visits: Arc::new(VisitStore::new()),

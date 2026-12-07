@@ -110,7 +110,13 @@ fn app_with_pools(transit: &[&str], exit: &[&str]) -> App {
         ),
     )));
     App {
-        router: build_app(storage.clone(), core, auth, PublicConfig::default()),
+        router: build_app(
+            storage.clone(),
+            core,
+            auth,
+            PublicConfig::default(),
+            crate::admin::SqliteSessionStore::in_memory().unwrap(),
+        ),
         storage,
         db_path,
     }

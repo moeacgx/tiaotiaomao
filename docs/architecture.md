@@ -198,7 +198,9 @@ IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIA
 
 账号名从环境变量 `ADMIN_USERNAME` 读,没设时用 `admin`。密码从环境变量 `ADMIN_PASSWORD` 读,没设时服务不启动。密码只存 argon2 哈希,仓库里不写死默认密码。
 
-登录后的会话用 cookie 维持,标记 HttpOnly 和 SameSite=Lax,一小时不活动过期。Cookie 的 Secure 标记从环境变量 `ADMIN_COOKIE_SECURE` 读取,默认为 `true`,本地调试时可设为 `false`。没登录时,除登录页外的管理路径一律拒绝。登录失败有基本限速:十五分钟内失败五次,封禁五分钟。
+登录后的会话用 cookie 维持,标记 HttpOnly 和 SameSite=Lax,路径 `/admin`,默认七天不活动过期;有效期由 `TIAOTIAOMAO_SESSION_HOURS` 调整(旧名 `MULTIHOP_SESSION_HOURS` 仍可用),单位小时,默认 168。Cookie 的 Secure 标记从环境变量 `ADMIN_COOKIE_SECURE` 读取,默认为 `true`,本地调试时可设为 `false`。没登录时,除登录页外的管理路径一律拒绝。登录失败有基本限速:十五分钟内失败五次,封禁五分钟。
+
+会话存在程序自己的 SQLite 库里,表 `admin_sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL, expires_at INTEGER NOT NULL)`:`data` 是序列化后的会话记录,`expires_at` 是 Unix 秒。存储由 `src/admin/session_store.rs` 实现,直接走 rusqlite 的那条连接池之外的独立连接,读写放在阻塞线程里,锁不跨 await。启动时建表并清掉过期行,加载时发现过期就删掉并按未登录处理。所以服务重启——包括内置更新引起的那次重启——之后同一张 cookie 仍然有效,管理员不用重新输密码;退出登录会删掉库里那一行,同一账号多处登录各自一条记录,互不影响。旧版本的库启动时自动补上这张表,原有数据不动。
 
 改动走独立的 JSON 接口，和只读的页面分开。新添加的根域名先是没入池，保存域名时不调用 Cloudflare，也不跑跳转引擎。删除域名只删池里的记录。
 

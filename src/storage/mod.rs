@@ -12,6 +12,7 @@ pub use api_calls::{ApiCall, ApiCallFilter, Replay};
 #[cfg(test)]
 pub use api_keys::hash_key;
 pub use api_keys::{ApiKeyRecord, ALL_PERMISSIONS};
+pub use schema::initialize_schema;
 pub use types::*;
 pub use visit_ext::{EventFilter, VisitEventRow};
 pub use visits::{Bucket, PeriodStats, VisitKind, VisitRecord};

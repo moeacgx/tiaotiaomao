@@ -40,6 +40,14 @@ Release 里只发布 Linux 的包，文件名固定（内置更新按这些名�
 
 每次发布两个包都产出，旧版才能从 v1.0.0 平滑升上来。新版更新器先找 `tiaotiaomao-*`，找不到再用 `multihop-*`。
 
+## 后台登录会话
+
+后台登录后的会话存在程序自己的 SQLite 库里（表 `admin_sessions`），不放在进程内存里。服务重启后会话仍然有效，升级（内置更新会重启服务）之后不用重新登录；退出登录会把库里那一行删掉，同一账号在多处登录互不影响。
+
+不活动多久过期由环境变量 `TIAOTIAOMAO_SESSION_HOURS` 决定（旧名 `MULTIHOP_SESSION_HOURS` 仍可用），单位是小时，默认 `168`（七天），写 0 或非数字时按默认值处理。改动后重启服务生效。
+
+Cookie 的名字不变，标记 HttpOnly、SameSite=Lax，路径 `/admin`；Secure 标记仍由 `ADMIN_COOKIE_SECURE` 控制，默认 `true`，本地调试可设为 `false`。
+
 ## 怎么升级
 
 **方式一：手动下载替换。** 停掉服务，下载安装包，用里面的 `tiaotiaomao` 替换原来的程序，再启动。数据库文件不用动。Windows 没有发布安装包，请自行编译（`cargo build --release`）后替换 `tiaotiaomao.exe`。

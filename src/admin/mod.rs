@@ -14,6 +14,7 @@ mod plugin_templates;
 mod plugin_view;
 mod plugins;
 mod routes;
+mod session_store;
 mod stats;
 mod stats_api;
 mod stats_templates;
@@ -25,6 +26,7 @@ mod validate;
 
 pub use auth::{AdminAuth, Credentials};
 pub use routes::create_admin_router;
+pub use session_store::SqliteSessionStore;
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
