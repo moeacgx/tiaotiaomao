@@ -1073,10 +1073,16 @@ textarea.form-control {
     box-shadow: none;
     overflow: visible;
   }
+  /* 自适应网格：宽度够放两张就双列，不够就单列；
+     min(100%, …) 保证视口比最小列宽还窄时也不横向溢出 */
   .url-cards {
-    display: flex;
-    flex-direction: column;
+    /* 实测：链路整行（含 ≥480px 的短文字）最宽 297px，编号+两个按钮 238px 并给名称留 80px；
+       取 360px，768 宽起刚好放下两张 */
+    --url-card-min: 360px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--url-card-min)), 1fr));
     gap: 12px;
+    align-items: start;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1194,9 +1200,11 @@ textarea.form-control {
     font-weight: 600;
     line-height: 1;
   }
+  /* 链路组 flex-grow 占满剩余宽度，人数同行时自然靠右；
+     放不下换到下一行时从左边开始，不再被 margin-left:auto 推到右侧 */
   .url-card-people {
     flex: none;
-    margin-left: auto;
+    margin-left: 0;
     color: var(--mh-text-2);
     font-size: 13px;
     white-space: nowrap;
