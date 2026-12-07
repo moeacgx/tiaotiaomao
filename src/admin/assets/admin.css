@@ -1027,82 +1027,226 @@ textarea.form-control {
   cursor: default;
 }
 
-/* 窄屏：短链表格改成卡片式堆叠，所有字段都留在卡片里，不靠横向滑条 */
+/* 筛选栏：筛选条件一组，「共 N 条」和「新建短链」一组。宽度够就并排，不够就整行落下，
+   新建按钮永远和条数在同一行、靠右，不再孤零零占一行。 */
+.urls-toolbar {
+  justify-content: space-between;
+}
+.urls-toolbar-filters {
+  display: flex;
+  flex: 1 1 460px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.urls-filter-select {
+  flex: 0 1 200px;
+  width: auto;
+  min-width: 140px;
+  max-width: 100%;
+}
+.urls-toolbar .url-search {
+  flex: 1 1 240px;
+}
+.urls-toolbar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+/* 卡片列表只在窄屏出现 */
+.url-cards {
+  display: none;
+}
+
 @media (max-width: 991.98px) {
-  .urls-wrap {
-    overflow: visible;
-  }
-  .urls-table,
-  .urls-table tbody,
-  .urls-table tr,
-  .urls-table td {
-    display: block;
-    width: 100%;
-  }
-  .urls-table colgroup,
-  .urls-table thead {
+  /* 宽屏表格整体隐藏，换成一张短链一张卡片 */
+  .urls-wrap,
+  .urls-table {
     display: none;
   }
-  .urls-table tr {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "id name actions"
-      "addr addr addr"
-      "target target target"
-      "chain chain chain"
-      "people cats cats";
-    gap: 8px 12px;
-    align-items: center;
-    padding: 14px 16px;
-    border-bottom: 1px solid var(--mh-line);
+  /* 卡片自己带边框，外层不再套一层白卡片 */
+  .url-list-card {
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
   }
-  .urls-table tr:last-child {
-    border-bottom: 0;
-  }
-  .urls-table td {
+  .url-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
     padding: 0;
+    list-style: none;
+  }
+  .url-card {
+    min-width: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--mh-line);
+    border-radius: 12px;
+    background: var(--mh-surface);
+  }
+  .url-card-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .url-card-id {
+    flex: none;
+    white-space: nowrap;
+  }
+  .url-card .url-card-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 600;
+    color: var(--mh-text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .url-card-actions {
+    flex: none;
+    margin-left: 2px;
+  }
+  .url-card-actions .btn,
+  .url-card-addr .btn {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 4px 6px;
+  }
+  /* 备注默认单行省略，点一下展开看全文；触屏没有悬停，点击就是展开 */
+  .url-card-note {
+    display: block;
+    width: 100%;
+    margin: 4px 0 0;
+    padding: 0;
+    overflow: hidden;
     border: 0;
+    background: none;
+    color: var(--mh-text-3);
+    font-size: 12.5px;
+    line-height: 1.5;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
   }
-  .urls-table .td-id {
-    grid-area: id;
+  .url-card-note.is-open {
+    overflow: visible;
+    white-space: normal;
   }
-  .urls-table .td-name {
-    grid-area: name;
+  .url-card-addr {
+    margin-top: 8px;
   }
-  .urls-table .td-addr {
-    grid-area: addr;
+  .url-card-addr .addr-cell {
+    flex: 1 1 auto;
+    min-width: 0;
   }
-  .urls-table .td-target {
-    grid-area: target;
+  .url-card-target {
+    margin-top: 6px;
+    gap: 6px;
   }
-  .urls-table .td-chain {
-    grid-area: chain;
-  }
-  .urls-table .td-people {
-    grid-area: people;
-  }
-  .urls-table .td-cats {
-    grid-area: cats;
-  }
-  .urls-table .td-actions {
-    grid-area: actions;
-  }
-  .urls-table .cell-actions {
-    flex-wrap: nowrap;
-  }
-  .people-label {
-    display: inline;
-    margin-right: 2px;
-    font-size: 12px;
+  .url-card-target-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
     color: var(--mh-text-3);
   }
-  .people-sep {
-    margin: 0 2px;
+  .url-card-target .target-link {
+    flex: 1 1 auto;
+    min-width: 0;
   }
-  /* 悬停提示在触摸设备上没有意义，但键盘聚焦仍然可用；卡片里图标已经有 aria-label */
-  .urls-table .td-cats {
-    justify-self: end;
+  .url-card-meta {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    margin-top: 10px;
+  }
+  .url-card-chain {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  /* 链路图标至少 32px 的点击区域，比表格里大一号 */
+  .url-card .chain-chip {
+    min-width: 32px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 8px;
+    background: #f6f7f9;
+  }
+  .url-card .chain-chip .icon {
+    width: 18px;
+    height: 18px;
+  }
+  .url-card .chain-toggle.is-on {
+    border-color: var(--mh-primary);
+    background: var(--mh-primary);
+    color: #fff;
+  }
+  .chain-label {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .url-card-people {
+    flex: none;
+    margin-left: auto;
+    color: var(--mh-text-2);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .url-card-people b {
+    color: var(--mh-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .url-card-cats {
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .url-card-cats .cat-list {
+    flex-wrap: wrap;
+  }
+}
+
+/* 卡片窄到 480px 以下时只留图标，点图标看 Tabler 的提示 */
+@media (max-width: 479.98px) {
+  .chain-label {
+    display: none;
+  }
+  .url-card .chain-chip {
+    width: 32px;
+    padding: 0;
+  }
+}
+
+/* 筛选栏在窄屏上下排：下拉和搜索框各占一整行，条数和新建按钮同一行 */
+@media (max-width: 640px) {
+  .urls-toolbar-filters,
+  .urls-toolbar-actions {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .urls-filter-select {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .urls-toolbar .url-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .urls-toolbar-actions {
+    justify-content: space-between;
+    margin-left: 0;
+  }
+  .urls-toolbar-actions .btn {
+    margin-left: auto;
   }
 }
 
@@ -1708,10 +1852,15 @@ textarea.form-control {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
   }
   .aside-head {
-    padding: 10px 16px;
+    padding: 12px 20px;
   }
   .aside-brand {
+    min-width: 0;
     font-size: 17px;
+  }
+  .aside-toggle {
+    flex: none;
+    margin-left: 12px;
   }
   .brand-mark {
     width: 34px;

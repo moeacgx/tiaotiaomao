@@ -27,7 +27,8 @@
     var box = $('#toasts');
     if (!box) { return; }
     var el = document.createElement('div');
-    el.className = 'toast ' + (kind || 'ok');
+    // Tabler（Bootstrap）用 .toast:not(.show) 隐藏提示条，必须有 show 才会显示
+    el.className = 'toast ' + (kind || 'ok') + ' show';
     var iconHtml = kind === 'err' ? '<svg class="icon"><use href="#icon-alert-circle"/></svg>' : kind === 'info' ? '<svg class="icon"><use href="#icon-info-circle"/></svg>' : '<svg class="icon"><use href="#icon-circle-check"/></svg>';
     el.innerHTML = iconHtml + '<div class="toast-content"></div>';
     $('.toast-content', el).textContent = message;
@@ -412,8 +413,9 @@
     },
 
     // ----- 短链 -----
+    // 窄屏卡片是 li，宽屏是 tr，找共同的 data-id 容器
     'delete-url': function (el) {
-      var row = el.closest('tr');
+      var row = el.closest('[data-id]');
       askConfirm({
         title: '删除短链',
         icon: '#icon-trash',
@@ -427,8 +429,13 @@
           .then(function () { flash('短链已删除'); location.reload(); }, fail);
       });
     },
+    // 窄屏卡片里的备注：点一下在单行省略和全文之间切换
+    'expand-note': function (el) {
+      var open = el.classList.toggle('is-open');
+      el.setAttribute('aria-expanded', open ? 'true' : 'false');
+    },
     'remove-from-category': function (el) {
-      var row = el.closest('tr');
+      var row = el.closest('[data-id]');
       var cat = el.closest('[data-category]').dataset.category;
       askConfirm({
         title: '移出分类',
@@ -635,17 +642,22 @@
   function initUrlSearch() {
     var input = $('#url-search');
     if (!input) { return; }
-    var rows = $$('table tbody tr[data-id]');
+    // 宽屏是表格行，窄屏是卡片；两套结构同时存在，只有一套可见
+    var rows = $$('tr[data-id], .url-card[data-id]');
     var count = $('#url-count');
+    var total = {};
+    rows.forEach(function (row) { total[row.dataset.id] = true; });
+    var totalCount = Object.keys(total).length;
     function apply() {
-      var shown = 0;
+      var shown = {};
       rows.forEach(function (row) {
         var ok = urlMatch(row.dataset, input.value);
         row.hidden = !ok;
-        if (ok) { shown += 1; }
+        if (ok) { shown[row.dataset.id] = true; }
       });
+      var shownCount = Object.keys(shown).length;
       if (count) {
-        count.textContent = (input.value.trim() === '' ? '' : '匹配 ' + shown + ' 条 / ') + '共 ' + rows.length + ' 条';
+        count.textContent = (input.value.trim() === '' ? '' : '匹配 ' + shownCount + ' 条 / ') + '共 ' + totalCount + ' 条';
       }
     }
     input.addEventListener('input', apply);
@@ -1955,7 +1967,8 @@
     if (!Tooltip) { return; }
     $$('[data-bs-toggle="tooltip"]').forEach(function (el) {
       if (Tooltip.getInstance && Tooltip.getInstance(el)) { return; }
-      new Tooltip(el, { trigger: 'hover focus' });
+      // 窄屏卡片里的链路图标带 data-bs-trigger，触屏点一下也能看到说明
+      new Tooltip(el, { trigger: el.dataset.bsTrigger || 'hover focus' });
     });
   }
 
