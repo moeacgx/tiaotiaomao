@@ -664,34 +664,289 @@
     apply();
   }
 
+  // ---------- 目标网址：校验与判定 ----------
+  // 逐行校验：必须以 http:// 或 https:// 开头并含完整域名。不做自动纠错。
+  function targetLinkError(value) {
+    var v = String(value == null ? '' : value).trim();
+    if (!v) { return '请填写目标网址'; }
+    if (/\s/.test(v)) { return '目标网址不能含空格，请删掉后重试'; }
+    var m = /^(https?):\/\/([^\/?#]+)([\/?#].*)?$/i.exec(v);
+    if (!m) { return '格式不正确：应以 http:// 或 https:// 开头，并包含完整域名'; }
+    var host = m[2].replace(/^.*@/, '');
+    var hostname = host.replace(/:\d+$/, '');
+    if (/^\[[0-9a-f:.]+\]$/i.test(hostname)) { return ''; }
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) { return ''; }
+    if (/^localhost$/i.test(hostname)) { return ''; }
+    var labels = hostname.split('.');
+    if (labels.length < 2) { return '要包含完整域名，例如 example.com'; }
+    for (var i = 0; i < labels.length; i++) {
+      if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i.test(labels[i])) { return '域名里有不合法的字符'; }
+    }
+    return '';
+  }
+
+  // 根域名：example.com 这种两段地址，没有端口、路径、查询和锚点
+  function isRootDomain(value) {
+    var m = /^https?:\/\/([^\/?#]+)([\/?#].*)?$/i.exec(String(value == null ? '' : value).trim());
+    if (!m) { return false; }
+    var tail = m[2] || '';
+    if (tail && tail !== '/') { return false; }
+    var host = m[1];
+    if (host.indexOf(':') !== -1 || host.indexOf('@') !== -1) { return false; }
+    return host.split('.').length === 2;
+  }
+
+  function targetRows(root) {
+    return $$('.target-row', root);
+  }
+
+  function targetRowLink(row) {
+    return $('.target-link', row);
+  }
+
+  function setTargetRowError(row, message) {
+    var input = targetRowLink(row);
+    var feedback = $('.target-feedback', row);
+    row.classList.toggle('is-invalid', !!message);
+    if (input) { input.classList.toggle('is-invalid', !!message); }
+    if (feedback) { feedback.textContent = message || ''; feedback.hidden = !message; }
+  }
+
+  // 有启用的线路不是根域名时，随机二级前缀不可选，并说明是哪几条挡住了
+  function refreshPrefixOption(block) {
+    var select = $('#u-open-mode', block);
+    if (!select) { return; }
+    var prefixOption = select.querySelector('option[value="prefix"]');
+    var note = $('#prefix-blocked', block);
+    var lengthWrap = $('#prefix-length-wrap', block);
+    var blockers = [];
+    targetRows(block).forEach(function (row) {
+      var input = targetRowLink(row);
+      var toggle = $('.target-enabled', row);
+      if (!input || !toggle || !toggle.checked) { return; }
+      var value = input.value.trim();
+      if (value && !isRootDomain(value)) { blockers.push(value); }
+    });
+    if (blockers.length) {
+      if (prefixOption) { prefixOption.disabled = true; }
+      if (select.value === 'prefix') { select.value = 'direct'; }
+      if (note) {
+        note.textContent = '这些启用的线路不是根域名，不能加二级前缀：' + blockers.join('、') + '。改成 example.com 这样的根域名，或改用直接打开。';
+      }
+    } else {
+      if (prefixOption) { prefixOption.disabled = false; }
+      if (note) { note.textContent = ''; }
+    }
+    if (lengthWrap) { lengthWrap.hidden = select.value !== 'prefix'; }
+  }
+
+  // ---------- 目标网址：行的增删与拖动 ----------
+  function newTargetRow() {
+    var row = document.createElement('div');
+    row.className = 'target-row';
+    row.innerHTML =
+      '<button type="button" class="target-grip" draggable="true" aria-label="拖动排序" title="拖动排序"><svg class="icon"><use href="#icon-stack-2"/></svg></button>' +
+      '<div class="target-field"><input type="text" class="form-control target-link" placeholder="https://example.com/page" autocomplete="off" spellcheck="false"><div class="target-feedback" hidden></div></div>' +
+      '<span class="target-weight"><input type="number" class="form-control target-weight-input" min="1" max="1000" step="1" value="100" aria-label="权重" title="权重，1 到 1000"></span>' +
+      '<label class="target-toggle" title="启用或停用这条线路"><input type="checkbox" class="target-enabled" checked><span>启用</span></label>' +
+      '<button type="button" class="btn btn-sm btn-tint-danger target-remove" aria-label="删除这条网址" title="删除"><svg class="icon"><use href="#icon-trash"/></svg></button>';
+    return row;
+  }
+
+  function initTargetRows(block) {
+    if (!block) { return; }
+    var rows = $('#target-rows', block);
+
+    block.addEventListener('input', function (e) {
+      if (e.target.classList.contains('target-link') || e.target.classList.contains('target-weight-input')) {
+        var row = e.target.closest('.target-row');
+        if (row) { setTargetRowError(row, ''); }
+        refreshPrefixOption(block);
+      }
+    });
+    block.addEventListener('change', function (e) {
+      if (e.target.classList.contains('target-enabled')) { refreshPrefixOption(block); }
+      if (e.target.id === 'u-open-mode') { refreshPrefixOption(block); }
+    });
+    block.addEventListener('click', function (e) {
+      var add = e.target.closest('[data-action="target-add"]');
+      if (add) {
+        var row = newTargetRow();
+        rows.appendChild(row);
+        $('.target-link', row).focus();
+        refreshPrefixOption(block);
+        return;
+      }
+      var remove = e.target.closest('.target-remove');
+      if (remove) {
+        var current = remove.closest('.target-row');
+        if (!current) { return; }
+        if (targetRows(block).length === 1) {
+          // 至少留一行，清空内容而不是删掉
+          $('.target-link', current).value = '';
+          $('.target-weight-input', current).value = '100';
+          $('.target-enabled', current).checked = true;
+          setTargetRowError(current, '');
+        } else {
+          current.remove();
+        }
+        refreshPrefixOption(block);
+      }
+    });
+
+    // 拖动排序：按住左侧手柄拖动整行
+    var dragged = null;
+    rows.addEventListener('dragstart', function (e) {
+      var grip = e.target.closest('.target-grip');
+      if (!grip) { return; }
+      dragged = grip.closest('.target-row');
+      if (dragged) { dragged.classList.add('dragging'); }
+      try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'target'); } catch (err) { /* 忽略 */ }
+    });
+    rows.addEventListener('dragover', function (e) {
+      if (!dragged) { return; }
+      e.preventDefault();
+      var over = e.target.closest('.target-row');
+      if (!over || over === dragged) { return; }
+      var rect = over.getBoundingClientRect();
+      var after = e.clientY > rect.top + rect.height / 2;
+      rows.insertBefore(dragged, after ? over.nextSibling : over);
+    });
+    rows.addEventListener('dragend', function () {
+      if (dragged) { dragged.classList.remove('dragging'); }
+      dragged = null;
+      refreshPrefixOption(block);
+    });
+  }
+
+  // 收集目标网址行，校验并拼成请求体
+  function collectTargets(block) {
+    var out = [];
+    var bad = null;
+    targetRows(block).forEach(function (row) {
+      var input = targetRowLink(row);
+      var value = input ? input.value.trim() : '';
+      if (!value) {
+        if (!bad) { bad = row; setTargetRowError(row, '请填写目标网址，或删掉这一行'); }
+        return;
+      }
+      var message = targetLinkError(value);
+      if (message) {
+        if (!bad) { bad = row; setTargetRowError(row, message); }
+        return;
+      }
+      var weightInput = $('.target-weight-input', row);
+      var weight = Number(weightInput ? weightInput.value : 100);
+      if (!Number.isInteger(weight) || weight < 1 || weight > 1000) {
+        if (!bad) { bad = row; setTargetRowError(row, '权重只能是 1 到 1000 的整数'); }
+        return;
+      }
+      out.push({
+        id: row.dataset.id ? Number(row.dataset.id) : null,
+        link: value,
+        weight: weight,
+        enabled: !!($('.target-enabled', row) || {}).checked
+      });
+    });
+    return { targets: out, firstInvalid: bad };
+  }
+
+  function initTargetsPage() {
+    var filter = $('#target-status-filter');
+    if (filter) {
+      filter.addEventListener('change', function () {
+        location.href = '/admin/targets' + (filter.value ? '?status=' + encodeURIComponent(filter.value) : '');
+      });
+    }
+    function updateRow(row, data) {
+      if (!row || !data) { return; }
+      $('.td-code', row).textContent = data.http_status == null ? '—' : String(data.http_status);
+      var badge = $('.td-status .badge', row);
+      if (badge) {
+        badge.textContent = data.status_label || '';
+        badge.className = 'badge ' + (data.status === 'available' ? 'bg-green-lt' : data.status === 'slow' ? 'bg-yellow-lt' : data.status === 'down' ? 'bg-red-lt' : 'bg-secondary-lt');
+      }
+      $('.td-latency', row).textContent = data.latency_ms == null ? '—' : (data.latency_ms >= 1000 ? (data.latency_ms / 1000).toFixed(1) + ' s' : data.latency_ms + ' ms');
+      var error = $('.target-error', row);
+      if (error) { error.textContent = data.error || '—'; error.title = data.error || ''; }
+      row.classList.toggle('row-fail', data.status === 'down');
+    }
+    document.addEventListener('click', function (e) {
+      var one = e.target.closest('[data-action="target-check"]');
+      if (one) {
+        var button = one;
+        busy(button, true);
+        api('POST', '/admin/api/targets/' + button.dataset.id + '/check')
+          .then(function (data) {
+            busy(button, false);
+            updateRow(button.closest('tr'), data);
+            toast('已重测：' + (data.status_label || '') + (data.latency_ms == null ? '' : '，' + (data.latency_ms >= 1000 ? (data.latency_ms / 1000).toFixed(1) + ' s' : data.latency_ms + ' ms')));
+          }, function (err) { busy(button, false); fail(err); });
+        return;
+      }
+      var all = e.target.closest('[data-action="target-check-all"]');
+      if (all) {
+        busy(all, true);
+        api('POST', '/admin/api/targets/check-all')
+          .then(function (data) {
+            flash('已重测 ' + data.checked + ' 条线路，其中 ' + data.down + ' 条不可用');
+            location.reload();
+          }, function (err) { busy(all, false); fail(err); });
+      }
+    });
+  }
+
   function initUrlForm() {
     var form = $('#url-form');
     if (!form) { return; }
+    var block = $('#targets-block', form);
+    initTargetRows(block);
+    refreshPrefixOption(block);
     var id = form.dataset.id;
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       clearErrors(form);
       var name = form.elements.name.value.trim();
-      var link = form.elements.link.value.trim();
       var layersText = form.elements.transit_layers.value.trim();
       if (!name) { setError(form.elements.name, '请填写名称'); }
-      if (!link) { setError(form.elements.link, '请填写目标链接'); }
-      else if (!/^https?:\/\/[^\s/?#]+\S*$/i.test(link)) { setError(form.elements.link, '目标链接必须以 http:// 或 https:// 开头，且不能有空格'); }
       if (!form.elements.entry_domain.value) { setError(form.elements.entry_domain, '请选择入口域名'); }
       var layers = Number(layersText);
       if (layersText === '' || !Number.isInteger(layers) || layers < 0) { setError(form.elements.transit_layers, '中转层数必须是 0 或更大的整数'); }
-      if ($('.form-group .is-invalid', form)) { firstInvalid(form); return; }
+
+      var collected = collectTargets(block);
+      if (collected.firstInvalid) {
+        var invalidInput = targetRowLink(collected.firstInvalid);
+        if (invalidInput) { invalidInput.focus(); }
+        return;
+      }
+      if (!collected.targets.length) {
+        toast('至少填一条目标网址', 'err');
+        return;
+      }
+      var prefixLength = 5;
+      if ($('#u-prefix-length')) {
+        prefixLength = Number(form.elements.prefix_length.value);
+        if (!Number.isInteger(prefixLength) || prefixLength < 3 || prefixLength > 8) {
+          setError(form.elements.prefix_length, '前缀长度只能是 3 到 8');
+        }
+      }
+      if ($('.is-invalid', form)) { firstInvalid(form); return; }
 
       var body = {
         name: name,
-        link: link,
+        // urls.link 跟着第一条目标走，旧代码路径和导出都读它
+        link: collected.targets[0].link,
         note: form.elements.note.value.trim() || null,
         entry_domain: form.elements.entry_domain.value,
         transit_layers: layers,
         exit_mode: form.elements.exit_mode.value,
         transit_page_override: form.elements.transit_page_override.value,
         exit_page_override: form.elements.exit_page_override.value,
-        categories: $$('input[name=categories]:checked', form).map(function (c) { return Number(c.value); })
+        categories: $$('input[name=categories]:checked', form).map(function (c) { return Number(c.value); }),
+        targets: collected.targets,
+        target_mode: form.elements.target_mode.value,
+        open_mode: form.elements.open_mode.value,
+        prefix_length: prefixLength
       };
       var button = $('button[type=submit]', form);
       busy(button, true);
@@ -1985,6 +2240,7 @@
     categories: function () { if ($('#category-form')) { initCategories(); } },
     monitor: initMonitor,
     stats: initStats,
+    targets: initTargetsPage,
     dashboard: initDashboard,
     integrations: initIntegrations,
     'api-docs': initApiDocs

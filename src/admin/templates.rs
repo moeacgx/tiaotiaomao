@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::admin::handlers::{CategoryView, DomainView, UrlView};
 use crate::admin::plugins::{CloudflareConfigView, CloudflareDomainView, MonitorJob};
-use crate::storage::{MonitorCheck, SwitchesRecord};
+use crate::storage::{MonitorCheck, SwitchesRecord, TargetRow};
 
 // Official Tabler assets (vendor)
 pub const TABLER_CSS: &str = include_str!("assets/vendor/tabler/tabler.min.css");
@@ -35,10 +35,11 @@ pub fn esc(input: &str) -> String {
     out
 }
 
-const MENU: [(&str, &str, &str, &str); 11] = [
+const MENU: [(&str, &str, &str, &str); 12] = [
     ("dashboard", "/admin/dashboard", "概览", "layout-dashboard"),
     ("domains", "/admin/domains", "域名池", "world"),
     ("urls", "/admin/urls", "短链", "link"),
+    ("targets", "/admin/targets", "网址状态", "activity"),
     ("categories", "/admin/categories", "分类", "folder"),
     ("stats", "/admin/stats", "浏览统计", "chart-bar"),
     ("switches", "/admin/switches", "全局开关", "toggle-left"),
@@ -693,6 +694,7 @@ pub fn url_form_body(
         None => "创建后显示：由系统发出短码，地址是「前缀.入口域名/短码」".to_string(),
     };
     let v = |f: fn(&UrlView) -> String| url.map(f).unwrap_or_default();
+    let targets_html = targets_block(url);
     html.push_str(&format!(
         r##"<div class="card">
 <div class="card-header"><h3 class="card-title">{title}</h3></div>
@@ -700,8 +702,7 @@ pub fn url_form_body(
 <form id="url-form" novalidate data-id="{id}">
 <div class="form-grid">
 <div><label class="form-label">名称<span class="form-required">*</span></label><input type="text" id="u-name" name="name" class="form-control" value="{name}" autocomplete="off"><div class="form-feedback"></div></div>
-<div><label class="form-label">目标链接<span class="form-required">*</span></label><input type="text" id="u-link" name="link" class="form-control" value="{link}" placeholder="https://example.com/page" autocomplete="off"><div class="form-feedback"></div></div>
-<div class="wide"><label class="form-label">备注</label><input type="text" id="u-note" name="note" class="form-control" value="{note}" autocomplete="off"></div>
+<div><label class="form-label">备注</label><input type="text" id="u-note" name="note" class="form-control" value="{note}" autocomplete="off"></div>
 <div><label class="form-label">入口域名<span class="form-required">*</span></label><select id="u-entry" name="entry_domain" class="form-select">{entry_options}</select><div class="form-hint">短链的对外地址用这个入口，创建后不会被抽取改写。</div><div class="form-feedback"></div></div>
 <div class="wide"><label class="form-label">最终访问地址</label><div class="form-preview" id="short-preview">{short_preview}</div><div class="form-hint">短码由系统在创建时随机发出，之后不会变。改入口域名时，会在新入口下再发一个短码，原来发出的地址继续有效。</div></div>
 <div><label class="form-label">中转层数</label><input type="number" id="u-layers" name="transit_layers" class="form-control" min="0" step="1" value="{layers}"><div class="form-hint">默认 2，最少 0。0 表示入口之后直接到出口。</div><div class="form-feedback"></div></div>
@@ -710,6 +711,7 @@ pub fn url_form_body(
 <div><label class="form-label">出口页面</label><select id="u-ep" name="exit_page_override" class="form-select">{ep_options}</select></div>
 <div class="wide"><label class="form-label">分类</label><div class="form-check-group">{category_checks}</div></div>
 </div>
+{targets_html}
 <div class="form-actions"><button type="submit" class="btn btn-primary"><svg class="icon"><use href="#icon-device-floppy"/></svg>{submit}</button><a class="btn btn-ghost" href="/admin/urls"><svg class="icon"><use href=\"#icon-arrow-left\"/></svg>取消</a></div>
 </form>
 </div>
@@ -720,7 +722,6 @@ pub fn url_form_body(
         },
         id = esc(&id_attr),
         name = esc(&v(|u| u.name.clone())),
-        link = esc(&v(|u| u.link.clone())),
         note = esc(&v(|u| u.note.clone().unwrap_or_default())),
         short_preview = short_preview,
         layers = url.map(|u| u.transit_layers).unwrap_or(2),
@@ -738,8 +739,211 @@ pub fn url_form_body(
             url.map(|u| u.exit_page_override.as_str()).unwrap_or("follow"),
         ),
         category_checks = category_checks,
+        targets_html = targets_html,
         submit = if url.is_some() { "保存修改" } else { "创建短链" },
     ));
+    html
+}
+
+/// 「目标网址」区块：多行、排序、权重、启停，以及打开方式和跳转方式
+fn targets_block(url: Option<&UrlView>) -> String {
+    let mut rows = String::new();
+    if let Some(u) = url {
+        for target in &u.targets {
+            rows.push_str(&target_row_html(
+                Some(target.id),
+                &target.link,
+                target.weight,
+                target.enabled,
+            ));
+        }
+    }
+    if rows.is_empty() {
+        rows.push_str(&target_row_html(None, "", 100, true));
+    }
+    let mode = url.map(|u| u.target_mode.as_str()).unwrap_or("single");
+    let open_mode = url.map(|u| u.open_mode.as_str()).unwrap_or("direct");
+    let prefix_length = url.map(|u| u.prefix_length).unwrap_or(5);
+    format!(
+        r##"<div class="targets-block" id="targets-block" data-open-mode="{open_mode}">
+<div class="targets-head">
+<div><div class="targets-title">目标网址</div><div class="form-hint">一条短链可以对应多条目标网址。拖动左侧手柄调整顺序，权重大的先试，停用的线路不会被使用。</div></div>
+</div>
+<div class="target-rows" id="target-rows">{rows}</div>
+<button type="button" class="target-add" data-action="target-add"><svg class="icon"><use href="#icon-plus"/></svg>添加网址</button>
+<div class="form-grid targets-options">
+<div><label class="form-label">打开方式</label><select id="u-target-mode" name="target_mode" class="form-select">{mode_options}</select>
+<div class="form-hint">单网址：直接打开唯一的目标。自动挑可用：按顺序挑第一条能打开的，全都不可用时展示发布页。发布页：不跳转，列出全部线路由访客自己点。</div></div>
+<div><label class="form-label">跳转方式</label><select id="u-open-mode" name="open_mode" class="form-select">{open_options}</select>
+<div class="form-hint" id="prefix-hint">随机二级前缀加在被点击线路自己的域名前面：点 a.com 打开 afad.a.com。只有启用的线路都是根域名时才可选。</div>
+<div class="form-feedback" id="prefix-blocked"></div></div>
+<div id="prefix-length-wrap"><label class="form-label">前缀长度</label><input type="number" id="u-prefix-length" name="prefix_length" class="form-control" min="3" max="8" step="1" value="{prefix_length}"><div class="form-hint">3 到 8 位小写字母，默认 5 位。</div><div class="form-feedback"></div></div>
+</div>
+</div>"##,
+        rows = rows,
+        open_mode = esc(open_mode),
+        mode_options = select_options(
+            &[
+                ("single", "单网址"),
+                ("auto", "自动挑可用"),
+                ("board", "发布页"),
+            ],
+            mode,
+        ),
+        open_options = select_options(
+            &[("direct", "直接打开"), ("prefix", "随机二级前缀")],
+            open_mode
+        ),
+        prefix_length = prefix_length,
+    )
+}
+
+/// 一行目标网址。`id` 是已存在目标的编号，新建的行留空。
+fn target_row_html(id: Option<i64>, link: &str, weight: i32, enabled: bool) -> String {
+    format!(
+        "<div class=\"target-row\"{id_attr}>\
+         <button type=\"button\" class=\"target-grip\" draggable=\"true\" aria-label=\"拖动排序\" title=\"拖动排序\"><svg class=\"icon\"><use href=\"#icon-stack-2\"/></svg></button>\
+         <div class=\"target-field\"><input type=\"text\" class=\"form-control target-link\" value=\"{link}\" placeholder=\"https://example.com/page\" autocomplete=\"off\" spellcheck=\"false\"><div class=\"target-feedback\"></div></div>\
+         <span class=\"target-weight\"><input type=\"number\" class=\"form-control target-weight-input\" min=\"1\" max=\"1000\" step=\"1\" value=\"{weight}\" aria-label=\"权重\" title=\"权重，1 到 1000\"></span>\
+         <label class=\"target-toggle\" title=\"启用或停用这条线路\"><input type=\"checkbox\" class=\"target-enabled\"{checked}><span>启用</span></label>\
+         <button type=\"button\" class=\"btn btn-sm btn-tint-danger target-remove\" aria-label=\"删除这条网址\" title=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div>",
+        id_attr = id.map(|v| format!(" data-id=\"{}\"", v)).unwrap_or_default(),
+        link = esc(link),
+        weight = weight,
+        checked = if enabled { " checked" } else { "" },
+    )
+}
+
+// ============================================================================
+// 网址状态
+// ============================================================================
+
+/// 检测结果的可用状态徽章
+fn health_badge(status: &str, label: &str) -> String {
+    let class = match status {
+        "available" => "bg-green-lt",
+        "slow" => "bg-yellow-lt",
+        "down" => "bg-red-lt",
+        _ => "bg-secondary-lt",
+    };
+    format!("<span class=\"badge {}\">{}</span>", class, esc(label))
+}
+
+/// 延迟：不到一秒写毫秒，超过一秒写秒；没测过写「—」
+fn latency_cell(ms: Option<i64>) -> String {
+    match ms {
+        Some(ms) if ms >= 1000 => format!("{:.1} s", ms as f64 / 1000.0),
+        Some(ms) => format!("{} ms", ms),
+        None => "—".to_string(),
+    }
+}
+
+/// `网址状态` 页：列出所有目标网址的检测结果，失败项高亮，可按状态筛选、手动重测
+pub fn targets_body(rows: &[TargetRow], status_filter: Option<&str>) -> String {
+    let filter = status_filter.unwrap_or("");
+    let mut options = String::new();
+    for (value, label) in [
+        ("", "全部状态"),
+        ("available", "可用"),
+        ("slow", "较慢"),
+        ("down", "不可用"),
+        ("unknown", "未检测"),
+    ] {
+        options.push_str(&format!(
+            "<option value=\"{}\"{}>{}</option>",
+            value,
+            if value == filter { " selected" } else { "" },
+            label
+        ));
+    }
+    let shown: Vec<&TargetRow> = rows
+        .iter()
+        .filter(|row| {
+            let status = row
+                .status
+                .as_ref()
+                .map(|s| s.status.as_str())
+                .unwrap_or("unknown");
+            filter.is_empty() || status == filter
+        })
+        .collect();
+    let down = rows
+        .iter()
+        .filter(|r| {
+            r.status
+                .as_ref()
+                .map(|s| s.status == crate::storage::TargetHealth::Down)
+                .unwrap_or(false)
+        })
+        .count();
+
+    let mut html = format!(
+        "<div class=\"page-toolbar targets-toolbar\"><div class=\"targets-toolbar-filters\">\
+         <label class=\"page-toolbar-label\" for=\"target-status-filter\">状态筛选：</label>\
+         <select id=\"target-status-filter\" class=\"form-select urls-filter-select\">{options}</select></div>\
+         <div class=\"urls-toolbar-actions\"><span class=\"page-toolbar-sub\" id=\"target-count\">共 {} 条 · 失败 {}</span>\
+         <button type=\"button\" class=\"btn btn-outline-secondary\" data-action=\"target-check-all\"><svg class=\"icon\"><use href=\"#icon-refresh\"/></svg>全部重测</button></div></div>",
+        rows.len(),
+        down
+    );
+    html.push_str("<div class=\"card\"><div class=\"card-body p-0\">");
+    if rows.is_empty() {
+        html.push_str("<div class=\"p-4\"><div class=\"empty-state\"><div class=\"empty-state-icon\"><svg class=\"icon\"><use href=\"#icon-activity\"/></svg></div><div class=\"empty-state-title\">还没有目标网址</div><div class=\"empty-state-text\">到「短链」里给一条短链填上目标网址，这里就会出现检测结果。</div></div></div>");
+        html.push_str("</div></div>");
+        return html;
+    }
+    html.push_str("<div class=\"table-wrap\"><table class=\"table table-hover targets-table\"><thead><tr><th>短链</th><th>目标链接</th><th>状态码</th><th>可用状态</th><th>延迟</th><th>最近检测</th><th>失败原因</th><th class=\"nowrap\">操作</th></tr></thead><tbody>");
+    for row in &shown {
+        let status = row
+            .status
+            .as_ref()
+            .map(|s| s.status)
+            .unwrap_or(crate::storage::TargetHealth::None);
+        let failing = matches!(status, crate::storage::TargetHealth::Down);
+        let http_status = row
+            .status
+            .as_ref()
+            .and_then(|s| s.http_status)
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "—".to_string());
+        let error = row
+            .status
+            .as_ref()
+            .and_then(|s| s.error.clone())
+            .unwrap_or_default();
+        html.push_str(&format!(
+            "<tr data-id=\"{id}\" class=\"{row_class}\">\
+             <td class=\"td-name\"><a class=\"target-url-link\" href=\"/admin/urls/{url_id}/edit\">#{url_id} {name}</a>{off}</td>\
+             <td class=\"td-target\"><a class=\"target-link\" href=\"{link}\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"{link}\">{link}</a></td>\
+             <td class=\"td-code\">{http_status}</td>\
+             <td class=\"td-status\">{badge}</td>\
+             <td class=\"td-latency\">{latency}</td>\
+             <td class=\"td-time\">{checked}</td>\
+             <td class=\"td-error\"><span class=\"target-error\" title=\"{error_attr}\">{error_text}</span></td>\
+             <td class=\"td-actions\"><div class=\"cell-actions\"><button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"target-check\" data-id=\"{id}\" title=\"重测\" aria-label=\"重测\"><svg class=\"icon\"><use href=\"#icon-refresh\"/></svg></button><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{url_id}/edit\" title=\"编辑短链\" aria-label=\"编辑短链\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a></div></td></tr>",
+            id = row.target.id,
+            url_id = row.url_id,
+            name = esc(&row.url_name),
+            off = if row.target.enabled {
+                String::new()
+            } else {
+                " <span class=\"badge bg-secondary-lt\">已停用</span>".to_string()
+            },
+            link = esc(&row.target.link),
+            http_status = http_status,
+            badge = health_badge(status.as_str(), status.label()),
+            latency = latency_cell(row.status.as_ref().and_then(|s| s.latency_ms)),
+            checked = time_cell(row.status.as_ref().map(|s| s.checked_at)),
+            error_attr = esc(&error),
+            error_text = if error.is_empty() {
+                "—".to_string()
+            } else {
+                esc(&error)
+            },
+            row_class = if failing { "row-fail" } else { "" },
+        ));
+    }
+    html.push_str("</tbody></table></div></div></div>");
     html
 }
 

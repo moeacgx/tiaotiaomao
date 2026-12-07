@@ -18,6 +18,7 @@ mod session_store;
 mod stats;
 mod stats_api;
 mod stats_templates;
+mod targets_api;
 mod templates;
 #[cfg(test)]
 mod tests;
@@ -59,6 +60,7 @@ pub fn storage_error_message(err: &StorageError) -> String {
     match err {
         StorageError::DomainNotFound(d) => format!("域名「{}」不存在", d),
         StorageError::UrlNotFound(_) => "这条短链不存在，可能已被删除".to_string(),
+        StorageError::TargetNotFound(_) => "这个目标网址不存在，可能已被删除".to_string(),
         StorageError::CategoryNotFound(_) => "这个分类不存在，可能已被删除".to_string(),
         StorageError::DomainInAnotherPool(d) => {
             format!(
@@ -82,6 +84,7 @@ fn storage_error_status(err: &StorageError) -> StatusCode {
     match err {
         StorageError::DomainNotFound(_)
         | StorageError::UrlNotFound(_)
+        | StorageError::TargetNotFound(_)
         | StorageError::CategoryNotFound(_) => StatusCode::NOT_FOUND,
         StorageError::DomainInAnotherPool(_) | StorageError::DomainAlreadyExists(_) => {
             StatusCode::CONFLICT

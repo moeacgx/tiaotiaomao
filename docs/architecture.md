@@ -39,6 +39,12 @@
 
 网址、分类、三个全局开关也存在 SQLite 中。详见 `src/storage/`。
 
+每条网址的目标网址在 `url_targets` 表里（`src/storage/targets.rs`）：编号、所属网址、链接、权重、是否启用、排序、创建时间，外键指向 `urls` 并级联删除。`urls.link` 是排在最前面的那条目标，保存目标时一起同步，所以读 `urls.link` 的旧代码路径和导出看到的是真实目标。
+
+每个目标最近一次的检测结果在 `target_status` 表里，一个目标一行（主键就是目标编号）：状态（`available` / `slow` / `down`）、HTTP 状态码、耗时毫秒、检测时间、失败原因。写入时按主键覆盖。
+
+`urls` 还有三列：`target_mode`（`single` / `auto` / `board`）、`open_mode`（`direct` / `prefix`）、`prefix_length`（默认 5）。旧库在启动时由 `src/storage/schema.rs` 的 `migrate_url_targets` 就地补列，并把每条网址原来的 `urls.link` 写成它的第一条目标（重复启动不会重复写入）。
+
 Cloudflare 插件写入的 zone ID、`@` 和 `*` 记录 ID、证书状态存在 `cloudflare_metadata` 表里，由核心保存，重启不丢，删除时从这里读。见 `docs/plugins/cloudflare.md`。
 
 ## 域名池
@@ -79,6 +85,12 @@ DNS 上的记录和 SSL 模式由 Cloudflare 插件写入。SSL 用灵活模式�
 
 引擎输出每一跳的 `JumpResult`，标记该层是否显示页面（`show_page`）。页面层将其转换为实际的 HTTP 操作。
 
+## 目标网址的检测
+
+检测在 `src/core/probe.rs`：阻塞版 HTTP 客户端，连接超时 5 秒、总超时 10 秒，跟随重定向（最多 10 跳），记录最终状态码和耗时。4xx/5xx 算不可用，2xx 和 3xx 算可用，耗时超过 1000 毫秒的可用线路标成「较慢」。调用方必须把它放在阻塞线程上。
+
+访问时的实时检测在 `src/server/mod.rs` 的 `refresh_statuses`：30 秒内的结果直接复用，过期才用 `spawn_blocking` 重新探测，结果写回 `target_status`。后台定时探测在 `src/runtime.rs` 的 `target_pass`，和两个插件一样由 `spawn_periodic` 驱动，间隔读 `TIAOTIAOMAO_TARGET_CHECK_SECS`（默认 300 秒，最小 30 秒）。
+
 ## 页面层
 
 页面层处理中转页和出口页的显示与嵌套渲染。实现在 `src/page/mod.rs`。
@@ -93,6 +105,14 @@ DNS 上的记录和 SSL 模式由 Cloudflare 插件写入。SSL 用灵活模式�
 - 出口层嵌套且关闭页面：立即在出口域名嵌套目标
 
 0.5 秒是固定值。下一跳的地址由 HTTP 层传给页面层，页面层不写死任何地址。HTTP 层负责实际的页面渲染和重定向，见下一节。
+
+## 目标网址和发布页
+
+入口这一步先定目标，再走原来的中转和出口（`src/server/mod.rs` 的 `entry_request`）：`single` 取排在最前面的启用目标，`auto` 按权重优先、拖动顺序次序逐条看检测结果，挑第一条可用的，全都不可用就回发布页；`board` 直接回发布页。发布页上点一条线路走 `短码/t/编号`，按那条线路再走一次（计一次浏览）。
+
+`open_mode` 是 `prefix` 时，用 `JumpEngine::apply_prefix` 在选中线路自己的根域名前加一个随机二级前缀，长度取 `prefix_length`，然后照常走中转和出口。
+
+发布页在 `src/server/board.rs`：服务端渲染的中文页面，移动端优先，不出现横向滚动，不弹任何浏览器原生窗口，图标用后台同一份 Tabler sprite。
 
 ## HTTP 服务
 
@@ -134,7 +154,7 @@ IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIA
 
 ## 对外 API 和 MCP
 
-`/api/v1` 和 `POST /mcp` 挂在后台同一个监听上（`src/admin/routes.rs`），只认 API 密钥，不认后台会话。密钥放 `Authorization: Bearer <密钥>` 或 `X-API-Key`。接口：`GET /api/v1/context`（当前密钥的名称、权限、过期时间和版本号，不含密钥）；`GET`、`POST /api/v1/urls`（列表支持 `q` 搜索名称、目标链接、备注和短码，`category` 按分类筛选，`page`、`page_size` 分页，`page_size` 不传或为 0 时返回全部）；`GET`、`PATCH`、`DELETE /api/v1/urls/{id}`；`POST /api/v1/urls/{id}/rotate`（body 里放 `link`，编号和短码不变，返回 `previous_link`）；`GET /api/v1/urls/{id}/stats?days=7`（1 到 366，默认 7）；`GET /api/v1/domains`；`GET /api/v1/openapi.json`（OpenAPI 3.0 文档，不需要密钥，不含密钥或业务数据，挂在 `route_layer` 之外）。每个网址对象都带 `id`，就是 `urls.id`：自增，删除后不补号，和短码并存。错误统一 `{error:{code,message}}`：401 `unauthorized`、403 `forbidden`、404 `not_found`、409 `conflict`、422 `invalid`、400 `bad_json`。创建和修改走后台同一组函数（`handlers.rs` 的 `create_url_view`、`update_url_view`），规则只有一套；PATCH 是局部更新，没带的字段保持原值。接口的路径、参数、示例和 OpenAPI 文档都由 `src/admin/api_docs.rs` 的 `ENDPOINTS` 一份数据生成，页面和文档不会对不上。
+`/api/v1` 和 `POST /mcp` 挂在后台同一个监听上（`src/admin/routes.rs`），只认 API 密钥，不认后台会话。密钥放 `Authorization: Bearer <密钥>` 或 `X-API-Key`。接口：`GET /api/v1/context`（当前密钥的名称、权限、过期时间和版本号，不含密钥）；`GET`、`POST /api/v1/urls`（列表支持 `q` 搜索名称、目标链接、备注和短码，`category` 按分类筛选，`page`、`page_size` 分页，`page_size` 不传或为 0 时返回全部）；`GET`、`PATCH`、`DELETE /api/v1/urls/{id}`；网址对象带 `targets`（数组，顺序就是尝试顺序）、`target_mode`、`open_mode`、`prefix_length`，创建和修改都可以带 `targets`。`POST /api/v1/urls/{id}/rotate`（body 里放 `link`，编号和短码不变，返回 `previous_link`）；`GET /api/v1/urls/{id}/stats?days=7`（1 到 366，默认 7）；`GET /api/v1/domains`；`GET /api/v1/openapi.json`（OpenAPI 3.0 文档，不需要密钥，不含密钥或业务数据，挂在 `route_layer` 之外）。每个网址对象都带 `id`，就是 `urls.id`：自增，删除后不补号，和短码并存。错误统一 `{error:{code,message}}`：401 `unauthorized`、403 `forbidden`、404 `not_found`、409 `conflict`、422 `invalid`、400 `bad_json`。创建和修改走后台同一组函数（`handlers.rs` 的 `create_url_view`、`update_url_view`），规则只有一套；PATCH 是局部更新，没带的字段保持原值。接口的路径、参数、示例和 OpenAPI 文档都由 `src/admin/api_docs.rs` 的 `ENDPOINTS` 一份数据生成，页面和文档不会对不上。
 
 密钥存在 `api_keys` 表（`src/storage/api_keys.rs`）：编号、名称、前缀、SHA-256 哈希、权限、过期时间、创建时间、最近使用时间、是否禁用。格式是 `mh_` 加 32 位随机字符，库里只存哈希，明文只在创建那一次的返回里出现，列表、页面、日志和错误信息里都没有。权限有四项：`urls:read`、`urls:write`、`stats:read`、`domains:read`，逗号分隔存一列；没带写权限的密钥碰写接口返回 403，禁用、过期和删除的密钥一律 401。旧表在启动时迁移：`PRAGMA table_info` 查缺的列，`ALTER TABLE` 补上 `permissions`（默认全部权限）和 `expires_at`，所以升级前发出的密钥继续可用。后台菜单页「MCP 管理」（`/admin/integrations`）有四个标签：MCP 接入、工具参考、调用密钥、调用记录。密钥的增删改在 `/admin/api/keys`，要登录；「MCP 地址」取请求的 `Host` 和协议，设了 `TIAOTIAOMAO_PUBLIC_SCHEME`、`TIAOTIAOMAO_PUBLIC_PORT` 时以它们为准。
 
@@ -209,6 +229,8 @@ IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIA
 后台和插件定时任务共用 `src/runtime.rs` 里的那一个核心（`Arc<std::sync::Mutex<Core>>`）。后台处理请求时在阻塞线程里拿锁，锁不跨 await；拨测和 Cloudflare 的手动操作用核心的插件宿主里同一份插件实例，不另建。
 
 域名池页面给每条根域名标出「已入池」或「未入池」。未入池的注明：需要 Cloudflare 接入成功（DNS、SSL 模式和边缘证书都好）后才入池。
+
+后台「网址状态」（`/admin/targets`，`src/admin/targets_api.rs`）列出所有目标网址的检测结果，失败项高亮，可按状态筛选，能重测单条或全部，并能跳到对应短链的编辑页。接口是 `GET /admin/api/targets/status`（支持 `status` 筛选）、`POST /admin/api/targets/:id/check`、`POST /admin/api/targets/check-all`，都要登录。短链编辑页有「目标网址」区块和「打开方式」「跳转方式」两个选择器，逐行校验写在 `assets/admin.js` 里。
 
 短链：
 - 创建和编辑时，入口域名必须是入口池里「前缀.根域名」形式的主机名，否则用中文报错，什么都不保存。入口根域名还没入池时可以保存，页面提示它打不开，要等 Cloudflare 接入成功。

@@ -30,11 +30,15 @@ pub const PLUGIN_MONITOR: &str = "monitor";
 pub const PLUGIN_CLOUDFLARE: &str = "cloudflare";
 pub const ENV_MONITOR_INTERVAL: &str = "TIAOTIAOMAO_MONITOR_INTERVAL_SECS";
 pub const ENV_CLOUDFLARE_INTERVAL: &str = "TIAOTIAOMAO_CLOUDFLARE_SYNC_SECS";
+/// 目标网址的定时检测间隔（秒），默认 5 分钟，最小 30
+pub const ENV_TARGET_CHECK_INTERVAL: &str = "TIAOTIAOMAO_TARGET_CHECK_SECS";
 
 /// Probing is billed per call, so the default is one round per hour
 const DEFAULT_MONITOR_INTERVAL_SECS: u64 = 3600;
 const MIN_MONITOR_INTERVAL_SECS: u64 = 60;
 const DEFAULT_CLOUDFLARE_INTERVAL_SECS: u64 = 600;
+const DEFAULT_TARGET_CHECK_SECS: u64 = 300;
+pub const MIN_TARGET_CHECK_SECS: u64 = 30;
 pub const MIN_CLOUDFLARE_INTERVAL_SECS: u64 = 30;
 
 const POOLS: [DomainPool; 3] = [DomainPool::Entry, DomainPool::Transit, DomainPool::Exit];
@@ -260,6 +264,44 @@ fn cloudflare_interval(settings: &PluginSettings) -> Duration {
     )
 }
 
+fn target_interval(settings: &PluginSettings) -> Duration {
+    interval_from_settings(
+        settings,
+        ENV_TARGET_CHECK_INTERVAL,
+        DEFAULT_TARGET_CHECK_SECS,
+        MIN_TARGET_CHECK_SECS,
+    )
+}
+
+/// What one target round did
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TargetSummary {
+    pub checked: usize,
+    pub down: usize,
+}
+
+/// 探测所有启用的目标网址，把最近一次结果写进 `target_status`。每条单独探测、单独保存，
+/// 一条失败不影响其它条。
+pub fn target_pass(core: &Mutex<Core>) -> TargetSummary {
+    let targets = {
+        let core = lock(core);
+        core.storage().list_enabled_targets().unwrap_or_default()
+    };
+    let mut summary = TargetSummary::default();
+    for target in targets {
+        let at = crate::core::probe_now();
+        let record = crate::core::probe(&target.link).into_record(target.id, at);
+        summary.checked += 1;
+        if record.status == crate::storage::TargetHealth::Down {
+            summary.down += 1;
+        }
+        if let Err(e) = lock(core).storage_mut().save_target_status(&record) {
+            tracing::warn!("目标网址 {} 的检测结果没有保存：{}", target.link, e);
+        }
+    }
+    summary
+}
+
 /// Whether a round may run now: the admin has not stopped the plugin and its configuration is
 /// complete. A round that may not run is logged and remembered for the plugin page.
 fn round_allowed(
@@ -379,13 +421,20 @@ where
 pub fn start_plugins(core: SharedCore) -> Vec<JoinHandle<()>> {
     let settings = lock(&core).plugin_host().settings().clone();
     tracing::info!(
-        "拨测监测插件定时任务已启动，每 {} 秒一轮；Cloudflare 插件每 {} 秒一轮（间隔可在后台改）",
+        "拨测监测插件定时任务已启动，每 {} 秒一轮；Cloudflare 插件每 {} 秒一轮（间隔可在后台改）；网址检测每 {} 秒一轮",
         monitor_interval(&settings).as_secs(),
-        cloudflare_interval(&settings).as_secs()
+        cloudflare_interval(&settings).as_secs(),
+        target_interval(&settings).as_secs()
     );
     vec![
         spawn_periodic("拨测监测", monitor_interval, core.clone(), monitor_round),
-        spawn_periodic("Cloudflare", cloudflare_interval, core, cloudflare_round),
+        spawn_periodic(
+            "Cloudflare",
+            cloudflare_interval,
+            core.clone(),
+            cloudflare_round,
+        ),
+        spawn_periodic("网址检测", target_interval, core, target_pass),
     ]
 }
 

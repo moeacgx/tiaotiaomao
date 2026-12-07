@@ -3582,3 +3582,194 @@ async fn the_chart_library_is_served_from_the_binary() {
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.text.contains("Chart.js v4.4.7"));
 }
+
+// ============================================================================
+// 目标网址与「网址状态」页
+// ============================================================================
+
+/// 本地假线路：`/ok` 200，其它 404
+fn mock_lines() -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let stop = running.clone();
+    std::thread::spawn(move || {
+        while stop.load(std::sync::atomic::Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    // Windows 上 accept 出来的套接字会继承监听套接字的非阻塞模式，
+                    // 先改回阻塞，read 才能等请求到齐
+                    let _ = stream.set_nonblocking(false);
+                    // 读满请求头再回答：一次 read 可能只拿到半行，拿不到就当这条连接没请求
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 512];
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                        if buf.len() > 8192 {
+                            break;
+                        }
+                    }
+                    if buf.is_empty() {
+                        continue;
+                    }
+                    let request = String::from_utf8_lossy(&buf).to_string();
+                    let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let (code, reason) = if path.starts_with("/ok") {
+                        ("200", "OK")
+                    } else {
+                        ("404", "Not Found")
+                    };
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 {} {}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                            code, reason
+                        )
+                        .as_bytes(),
+                    );
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                // 客户端中途复位的连接会让 accept 报一次错；那只是这一条连接，继续等
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+    });
+    (format!("http://{}", addr), running)
+}
+
+/// 建一条入口域名，好让短链保存得下
+async fn with_entry(app: &App) {
+    let entry = app
+        .call(
+            Method::POST,
+            "/admin/api/domains",
+            json!({"root_domain": "entry1.com", "pool": "entry", "prefix": "go"}),
+        )
+        .await;
+    assert_eq!(entry.status, StatusCode::OK);
+}
+
+async fn create_multi(app: &App, base: &str) -> i64 {
+    with_entry(app).await;
+    let reply = app
+        .call(
+            Method::POST,
+            "/admin/api/urls",
+            json!({
+                "name": "多线路",
+                "link": format!("{}/ok", base),
+                "entry_domain": "go.entry1.com",
+                "targets": [
+                    {"link": format!("{}/ok", base), "weight": 100, "enabled": true},
+                    {"link": format!("{}/missing", base), "weight": 50, "enabled": true}
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    reply.json()["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn the_status_page_lists_failures_and_links_to_the_edit_page() {
+    let app = App::new("target-status-page").await;
+    let (base, stop) = mock_lines();
+    let id = create_multi(&app, &base).await;
+
+    // 全部重测一次，失败的那条应被标出来
+    let check = app
+        .call(Method::POST, "/admin/api/targets/check-all", json!({}))
+        .await;
+    assert_eq!(check.status, StatusCode::OK);
+    let result = check.json();
+    assert_eq!(result["checked"], 2);
+    assert_eq!(result["down"], 1);
+
+    let page = app.get("/admin/targets").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.text.contains("多线路"), "{}", page.text);
+    assert!(page.text.contains("不可用"));
+    assert!(page.text.contains("row-fail"), "失败项要高亮");
+    assert!(page.text.contains(&format!("/admin/urls/{}/edit", id)));
+
+    // 按状态筛选
+    let only_down = app.get("/admin/api/targets/status?status=down").await;
+    assert_eq!(only_down.status, StatusCode::OK);
+    let json = only_down.json();
+    assert_eq!(json["total"], 1);
+    assert_eq!(json["items"][0]["status"], "down");
+    assert_eq!(json["items"][0]["http_status"], 404);
+    assert_eq!(json["items"][0]["url_id"], id);
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn one_target_can_be_rechecked_by_itself() {
+    let app = App::new("target-recheck").await;
+    let (base, stop) = mock_lines();
+    let id = create_multi(&app, &base).await;
+    let target_id = {
+        let core = app.core.lock().unwrap();
+        core.storage().list_targets(id).unwrap()[0].id
+    };
+    let reply = app
+        .call(
+            Method::POST,
+            &format!("/admin/api/targets/{}/check", target_id),
+            json!({}),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let json = reply.json();
+    assert_eq!(json["status"], "available");
+    assert_eq!(json["http_status"], 200);
+    assert!(json["latency_ms"].as_i64().is_some());
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn saving_targets_keeps_their_ids_and_the_first_link_in_step() {
+    let app = App::new("target-save").await;
+    let (base, stop) = mock_lines();
+    let id = create_multi(&app, &base).await;
+    let first_id = {
+        let core = app.core.lock().unwrap();
+        core.storage().list_targets(id).unwrap()[0].id
+    };
+    let reply = app
+        .call(
+            Method::PUT,
+            &format!("/admin/api/urls/{}", id),
+            json!({
+                "name": "多线路",
+                // 改成两条：第一条保留原来的编号
+                "link": format!("{}/missing", base),
+                "entry_domain": "go.entry1.com",
+                "targets": [
+                    {"id": first_id, "link": format!("{}/missing", base), "weight": 10, "enabled": true},
+                    {"link": format!("{}/ok", base), "weight": 90, "enabled": false}
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let core = app.core.lock().unwrap();
+    let targets = core.storage().list_targets(id).unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0].id, first_id);
+    assert_eq!(targets[0].weight, 10);
+    assert!(!targets[1].enabled);
+    // urls.link 跟着第一条目标
+    assert_eq!(
+        core.storage().get_url(id).unwrap().link,
+        format!("{}/missing", base)
+    );
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}

@@ -3377,3 +3377,162 @@ textarea.form-control {
     justify-content: center;
   }
 }
+
+/* ---------- 目标网址（短链编辑页） ---------- */
+.targets-block {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--tblr-border-color, #e6e7e9);
+}
+.targets-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.target-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.target-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--tblr-border-color, #e6e7e9);
+  border-radius: 10px;
+  background: #fff;
+  min-width: 0;
+}
+.target-row.dragging {
+  opacity: .55;
+  border-color: var(--tblr-primary, #206bc4);
+}
+.target-row.is-invalid {
+  border-color: var(--tblr-danger, #d63939);
+}
+.target-grip {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: #c0c5cc;
+  padding: 6px 2px;
+  cursor: grab;
+  border-radius: 6px;
+}
+.target-grip:active { cursor: grabbing; }
+.target-grip .icon { width: 16px; height: 16px; }
+.target-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.target-feedback {
+  color: var(--tblr-danger, #d63939);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.target-weight {
+  flex: none;
+  width: 72px;
+}
+.target-weight-input {
+  text-align: center;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+.target-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--tblr-secondary, #626976);
+  padding-top: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.target-remove {
+  flex: none;
+  margin-top: 2px;
+}
+.target-add {
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #fafbfc;
+  color: var(--tblr-primary, #206bc4);
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.target-add .icon { width: 16px; height: 16px; }
+.targets-options {
+  margin-top: 16px;
+}
+#prefix-length-wrap[hidden] { display: none; }
+
+/* ---------- 网址状态页 ---------- */
+.targets-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.targets-toolbar-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.targets-table .td-name,
+.targets-table .td-target,
+.targets-table .td-error {
+  min-width: 0;
+}
+.targets-table .target-url-link {
+  white-space: nowrap;
+}
+.targets-table .target-error {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tblr-secondary, #626976);
+}
+.targets-table tr.row-fail td {
+  background: #fdecec;
+}
+.targets-table tr.row-fail .target-error {
+  color: var(--tblr-danger, #d63939);
+}
+
+@media (max-width: 767px) {
+  .target-row {
+    flex-wrap: wrap;
+  }
+  .target-field {
+    flex: 1 1 100%;
+    order: 2;
+  }
+  .target-weight {
+    order: 3;
+  }
+  .target-toggle {
+    order: 4;
+  }
+  .target-remove {
+    order: 5;
+    margin-left: auto;
+  }
+  .targets-table .target-error {
+    max-width: 140px;
+  }
+}

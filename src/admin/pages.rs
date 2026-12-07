@@ -36,6 +36,7 @@ async fn current_user(session: &Session) -> Option<String> {
 fn error_status(err: &AdminError) -> StatusCode {
     match err {
         AdminError::Storage(StorageError::UrlNotFound(_))
+        | AdminError::Storage(StorageError::TargetNotFound(_))
         | AdminError::Storage(StorageError::CategoryNotFound(_))
         | AdminError::Storage(StorageError::DomainNotFound(_)) => StatusCode::NOT_FOUND,
         AdminError::Auth(_) => StatusCode::UNAUTHORIZED,
@@ -295,6 +296,24 @@ pub async fn url_edit(
         ))
     })
     .await
+}
+
+/// `网址状态`：所有目标网址的检测结果，失败项在页面上高亮。
+pub async fn targets(
+    State(state): State<AppState>,
+    session: Session,
+    Query(query): Query<StatusQuery>,
+) -> Response {
+    render_page(&state, &session, "targets", "网址状态", move |core| {
+        let rows = core.storage().target_rows()?;
+        Ok(templates::targets_body(&rows, query.status.as_deref()))
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StatusQuery {
+    pub status: Option<String>,
 }
 
 /// Split a `Host` header into the host name and its port. `[::1]:3900` keeps its brackets.

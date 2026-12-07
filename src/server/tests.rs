@@ -878,3 +878,312 @@ async fn a_failing_statistics_write_does_not_stop_the_redirect() {
     // and the chain still opens
     assert_eq!(follow(&app, after.location()).await.status, StatusCode::OK);
 }
+
+// ============================================================================
+// 多目标网址：自动挑可用、发布页、随机二级前缀
+// ============================================================================
+
+/// 本地假线路服务：`/ok` 回 200，`/missing` 回 404，`/bad` 回 502。
+/// 返回地址前缀（`http://127.0.0.1:端口`）和停止开关。
+fn mock_target_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let stop = running.clone();
+    std::thread::spawn(move || {
+        while stop.load(std::sync::atomic::Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    // Windows 上 accept 出来的套接字会继承监听套接字的非阻塞模式，
+                    // 先改回阻塞，read 才能等请求到齐
+                    let _ = stream.set_nonblocking(false);
+                    // 读满请求头再回答：一次 read 可能只拿到半行，拿不到就当这条连接没请求
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                        if buf.len() > 8192 {
+                            break;
+                        }
+                    }
+                    if buf.is_empty() {
+                        continue;
+                    }
+                    let request = String::from_utf8_lossy(&buf).to_string();
+                    let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let (code, reason) = if path.starts_with("/ok") {
+                        ("200", "OK")
+                    } else if path.starts_with("/bad") {
+                        ("502", "Bad Gateway")
+                    } else {
+                        ("404", "Not Found")
+                    };
+                    let body = "hello";
+                    let response = format!(
+                        "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        code,
+                        reason,
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                // 客户端中途复位的连接会让 accept 报一次错；那只是这一条连接，继续等
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+    });
+    (format!("http://{}", addr), running)
+}
+
+fn multi_url_body(link: &str, targets: &[(&str, bool)], target_mode: &str) -> serde_json::Value {
+    serde_json::json!({
+        "name": "多线路",
+        "link": link,
+        "entry_domain": ENTRY_HOST,
+        "transit_layers": 0,
+        "exit_mode": "direct",
+        "target_mode": target_mode,
+        "targets": targets.iter().map(|(link, enabled)| serde_json::json!({
+            "link": link, "weight": 100, "enabled": enabled
+        })).collect::<Vec<_>>(),
+    })
+}
+
+#[tokio::test]
+async fn auto_mode_takes_the_first_line_that_answers() {
+    let (base, stop) = mock_target_server();
+    // 只有入口，没有中转和出口：选中的目标直接成为跳转地址
+    let app = app_with_pools(&[], &[]);
+    let code = create_url_via_admin(
+        &app,
+        multi_url_body(
+            &format!("{}/ok", base),
+            &[
+                (&format!("{}/missing", base), true),
+                (&format!("{}/bad", base), true),
+                (&format!("{}/ok", base), true),
+            ],
+            "auto",
+        ),
+    )
+    .await;
+    let reply = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.location(), format!("{}/ok", base));
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn auto_mode_falls_back_to_the_board_when_every_line_fails() {
+    let (base, stop) = mock_target_server();
+    let app = app_with_pools(&[], &[]);
+    let code = create_url_via_admin(
+        &app,
+        multi_url_body(
+            &format!("{}/missing", base),
+            &[
+                (&format!("{}/missing", base), true),
+                (&format!("{}/bad", base), true),
+            ],
+            "auto",
+        ),
+    )
+    .await;
+    let reply = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("不可用"), "{}", reply.body);
+    assert!(reply.body.contains("请选择一条线路打开"));
+    // 不可用的线路按钮是灰的，不带可点的链接
+    assert!(!reply.body.contains(&format!("/{}/t/", code)));
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn board_lists_every_enabled_line_with_its_status() {
+    let (base, stop) = mock_target_server();
+    let app = app_with_pools(&[], &[]);
+    let code = create_url_via_admin(
+        &app,
+        serde_json::json!({
+            "name": "发布页站点",
+            "link": format!("{}/ok", base),
+            "entry_domain": ENTRY_HOST,
+            "transit_layers": 0,
+            "target_mode": "board",
+            "targets": [
+                {"link": format!("{}/ok", base), "weight": 100, "enabled": true},
+                {"link": format!("{}/missing", base), "weight": 90, "enabled": true},
+                {"link": format!("{}/bad", base), "weight": 80, "enabled": false}
+            ],
+        }),
+    )
+    .await;
+    let reply = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("发布页站点"));
+    assert!(reply.body.contains("可用"), "{}", reply.body);
+    assert!(reply.body.contains("不可用"));
+    // 停用的第三条不出现
+    assert!(!reply.body.contains(&format!("{}/bad", base)));
+    assert!(reply.body.contains(&format!("/{}/t/", code)));
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn a_line_on_the_board_is_counted_and_jumps_through_the_chain() {
+    let (base, stop) = mock_target_server();
+    let app = app_with_pools(&[], &[]);
+    let code = create_url_via_admin(
+        &app,
+        serde_json::json!({
+            "name": "发布页站点",
+            "link": format!("{}/ok", base),
+            "entry_domain": ENTRY_HOST,
+            "transit_layers": 0,
+            "target_mode": "board",
+            "targets": [{"link": format!("{}/ok", base), "weight": 100, "enabled": true}],
+        }),
+    )
+    .await;
+    let board = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
+    let target_id: i64 = {
+        let storage = app.storage.lock().await;
+        let id = storage
+            .get_url_by_entry_and_code(ENTRY_HOST, &code)
+            .unwrap()
+            .id
+            .unwrap();
+        storage.list_targets(id).unwrap()[0].id
+    };
+    // 发布页本身不计数
+    assert_eq!(stats_now(&app).await.today.human, 0);
+    let before = board.body.len();
+    assert!(before > 0);
+    let click = visit_with(
+        &app,
+        &format!("/{}/t/{}", code, target_id),
+        &[("user-agent", BROWSER)],
+    )
+    .await;
+    assert_eq!(click.status, StatusCode::FOUND);
+    assert_eq!(click.location(), format!("{}/ok", base));
+    // 点线路是一次跳转，计一次浏览
+    assert_eq!(stats_now(&app).await.today.human, 1);
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn single_mode_keeps_the_first_target_and_ignores_later_ones() {
+    let (base, stop) = mock_target_server();
+    let app = app_with_pools(&[], &[]);
+    let code = create_url_via_admin(
+        &app,
+        multi_url_body(
+            &format!("{}/missing", base),
+            &[
+                (&format!("{}/missing", base), true),
+                (&format!("{}/ok", base), true),
+            ],
+            "single",
+        ),
+    )
+    .await;
+    let reply = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    // 单网址不检测，第一条是什么就打开什么
+    assert_eq!(reply.location(), format!("{}/missing", base));
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn prefix_mode_opens_the_chosen_lines_own_domain_with_a_prefix() {
+    let app = app_with_pools(&[], &[]);
+    let code = create_url_via_admin(
+        &app,
+        serde_json::json!({
+            "name": "前缀",
+            "link": "https://a.com/",
+            "entry_domain": ENTRY_HOST,
+            "transit_layers": 0,
+            "target_mode": "single",
+            "open_mode": "prefix",
+            "prefix_length": 4,
+            "targets": [
+                {"link": "https://b.com/", "weight": 100, "enabled": true},
+                {"link": "https://c.com/", "weight": 10, "enabled": true}
+            ],
+        }),
+    )
+    .await;
+    let reply = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    let location = reply.location().to_string();
+    let host = location
+        .strip_prefix("https://")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let label = host
+        .strip_suffix(".b.com")
+        .expect("前缀加在第一条线路自己的域名前面");
+    assert_eq!(label.len(), 4);
+    assert!(label.chars().all(|c| c.is_ascii_lowercase()));
+}
+
+#[tokio::test]
+async fn prefix_mode_is_refused_when_a_line_is_not_a_root_domain() {
+    let app = app_with_pools(&[], &[]);
+    let login = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("username=admin&password=test-password"))
+        .unwrap();
+    let response = app.router.clone().oneshot(login).await.unwrap();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let create = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/api/urls")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, cookie)
+        .body(Body::from(
+            serde_json::json!({
+                "name": "前缀",
+                "link": "https://a.com/",
+                "entry_domain": ENTRY_HOST,
+                "open_mode": "prefix",
+                "targets": [
+                    {"link": "https://a.com/", "enabled": true},
+                    {"link": "https://sub.b.com/", "enabled": true}
+                ],
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let response = app.router.clone().oneshot(create).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("sub.b.com"), "{}", text);
+}

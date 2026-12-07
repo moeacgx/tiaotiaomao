@@ -94,6 +94,70 @@ impl FromStr for PageOverride {
     }
 }
 
+/// How a short link picks the target to open (`docs/spec.md`「目标网址」).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TargetMode {
+    /// Open the first target, as a short link with one target always did
+    #[default]
+    Single,
+    /// Try the targets in order and open the first one that answers
+    Auto,
+    /// Never jump: show every line on a board and let the visitor choose
+    Board,
+}
+
+impl fmt::Display for TargetMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TargetMode::Single => write!(f, "single"),
+            TargetMode::Auto => write!(f, "auto"),
+            TargetMode::Board => write!(f, "board"),
+        }
+    }
+}
+
+impl FromStr for TargetMode {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "single" => Ok(TargetMode::Single),
+            "auto" => Ok(TargetMode::Auto),
+            "board" => Ok(TargetMode::Board),
+            _ => Err(()),
+        }
+    }
+}
+
+/// How the chosen target is opened (`docs/spec.md`「目标网址」).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OpenMode {
+    /// Open the target link as it is
+    #[default]
+    Direct,
+    /// Open it on `<随机前缀>.<这条线路自己的根域名>`
+    Prefix,
+}
+
+impl fmt::Display for OpenMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OpenMode::Direct => write!(f, "direct"),
+            OpenMode::Prefix => write!(f, "prefix"),
+        }
+    }
+}
+
+impl FromStr for OpenMode {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "direct" => Ok(OpenMode::Direct),
+            "prefix" => Ok(OpenMode::Prefix),
+            _ => Err(()),
+        }
+    }
+}
+
 /// Root domain record in a pool
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(dead_code)] // Public API used in tests
@@ -113,6 +177,7 @@ pub struct RootDomainRecord {
 pub struct UrlRecord {
     pub id: Option<i64>,
     pub name: String,
+    /// `url_targets` 里排在最前面的那条目标，旧代码路径和导出都读这里
     pub link: String,
     pub note: Option<String>,
     pub entry_domain: String,
@@ -120,6 +185,90 @@ pub struct UrlRecord {
     pub exit_mode: ExitMode,                 // default DirectJump
     pub transit_page_override: PageOverride, // default FollowGlobal
     pub exit_page_override: PageOverride,    // default FollowGlobal
+    pub target_mode: TargetMode,             // default Single
+    pub open_mode: OpenMode,                 // default Direct
+    pub prefix_length: i32,                  // default 5, 3..=8
+}
+
+/// One target of a short link
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[allow(dead_code)] // Public API used in tests
+pub struct TargetRecord {
+    pub id: i64,
+    pub url_id: i64,
+    pub link: String,
+    /// Larger numbers are tried first; equal weights keep the dragged order
+    pub weight: i32,
+    pub enabled: bool,
+    pub sort_order: i32,
+    pub created_at: i64,
+}
+
+/// What a probe found, as stored in `target_status`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TargetHealth {
+    /// Answers with 2xx, or with a 3xx that the probe recorded as it is
+    Available,
+    /// Answers, but slowly
+    Slow,
+    /// Connection failed, timed out, or answered 4xx/5xx
+    Down,
+    /// Never probed yet
+    None,
+}
+
+impl TargetHealth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TargetHealth::Available => "available",
+            TargetHealth::Slow => "slow",
+            TargetHealth::Down => "down",
+            TargetHealth::None => "unknown",
+        }
+    }
+
+    /// The Chinese label shown in the admin and on the board page
+    pub fn label(self) -> &'static str {
+        match self {
+            TargetHealth::Available => "可用",
+            TargetHealth::Slow => "较慢",
+            TargetHealth::Down => "不可用",
+            TargetHealth::None => "未检测",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "available" => TargetHealth::Available,
+            "slow" => TargetHealth::Slow,
+            "down" => TargetHealth::Down,
+            _ => TargetHealth::None,
+        }
+    }
+
+    /// Whether a visit may pick this target
+    pub fn usable(self) -> bool {
+        matches!(self, TargetHealth::Available | TargetHealth::Slow)
+    }
+}
+
+impl fmt::Display for TargetHealth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The latest probe result of one target
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[allow(dead_code)] // Public API used in tests
+pub struct TargetStatusRecord {
+    pub target_id: i64,
+    pub status: TargetHealth,
+    pub http_status: Option<i32>,
+    pub latency_ms: Option<i64>,
+    /// Unix seconds
+    pub checked_at: i64,
+    pub error: Option<String>,
 }
 
 /// Category record
