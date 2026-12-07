@@ -1065,6 +1065,66 @@ async fn url_list_folds_extra_categories_and_shows_every_override_state() {
     );
 }
 
+/// 窄屏卡片是独立结构，不是把表格拆开：一条短链一张卡片，字段逐行左对齐，
+/// 链路图标带短说明和点击可用的 Tabler 提示，筛选栏分成两组。
+#[tokio::test]
+async fn url_list_renders_a_card_per_link_for_narrow_screens() {
+    let app = App::new("url-cards").await;
+    app.add_domain("entry.com", "entry", Some("go")).await;
+    app.post(
+        "/admin/api/urls",
+        json!({ "name": "有备注的短链", "link": "https://target.example/a", "entry_domain": "go.entry.com",
+                "transit_layers": 2, "exit_mode": "nested", "note": "这是一条备注" }),
+    )
+    .await;
+    app.post(
+        "/admin/api/urls",
+        json!({ "name": "没有备注的短链", "link": "https://target.example/b", "entry_domain": "go.entry.com",
+                "transit_layers": 0, "exit_mode": "direct" }),
+    )
+    .await;
+
+    let list = app.get("/admin/urls").await.text;
+    assert!(
+        list.contains("<ul class=\"url-cards\""),
+        "窄屏卡片列表要有容器"
+    );
+    assert_eq!(
+        list.matches("class=\"url-card\"").count(),
+        2,
+        "一条短链一张卡片"
+    );
+    for part in [
+        "url-card-id",
+        "url-card-name",
+        "url-card-addr",
+        "url-card-target",
+        "url-card-meta",
+        "url-card-people",
+        "url-card-cats",
+        "url-card-target-icon",
+        "<use href=\"#icon-link\"/>",
+    ] {
+        assert!(list.contains(part), "卡片缺少「{}」", part);
+    }
+    // 有备注的卡片可以点开看全文，没有备注的不占备注行
+    assert!(list.contains("data-action=\"expand-note\""));
+    assert_eq!(list.matches("class=\"url-card-note\"").count(), 1);
+    // 链路图标的短说明
+    assert!(list.contains(">2 层<"));
+    assert!(list.contains(">0 层<"));
+    assert!(list.contains(">嵌套<"));
+    assert!(list.contains(">直跳<"));
+    assert!(list.contains(">跟随<"));
+    assert!(list.contains("data-bs-trigger=\"hover focus click\""));
+    // 没有分类的显示灰色「未分类」
+    assert!(list.contains(">未分类<"));
+    // 筛选栏分成筛选区和操作区，新建按钮和条数同组
+    assert!(list.contains("urls-toolbar-filters"));
+    assert!(list.contains("urls-toolbar-actions"));
+    assert!(list.contains("urls-filter-select"));
+}
+
 #[tokio::test]
 async fn short_link_apis_return_the_code_and_the_full_address() {
     let app = App::new("short-api").await;

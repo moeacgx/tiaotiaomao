@@ -226,37 +226,69 @@ fn pool_label(pool: &str) -> &'static str {
 /// 「链路」列：中转层数、出口方式和中转页 / 出口页覆盖都用图标和徽章表示，说明放在 Tabler
 /// 的 tooltip 里。整组图标紧凑排成一行，窄屏放不下时自动折行，不会把表格撑宽。
 fn chain_cell(url: &UrlView) -> String {
+    chain_chips(url, false)
+}
+
+/// 窄屏卡片里的链路图标组：同一组图标，但每个图标后面带一个极短的中文说明，
+/// 触屏上点一下图标就能看到完整说明（Tabler 的 tooltip，不是浏览器原生弹窗）。
+fn chain_card(url: &UrlView) -> String {
+    chain_chips(url, true)
+}
+
+fn chain_chips(url: &UrlView, labels: bool) -> String {
     let layers = url.transit_layers;
     let layers_title = format!("中转层数：{}", layers);
     let zero = if layers == 0 { " is-zero" } else { "" };
-    let (exit_icon, exit_title) = match url.exit_mode.as_str() {
-        "nested" => ("app-window", "出口方式：在出口域名上嵌套打开"),
-        _ => ("external-link", "出口方式：直接跳到目标链接"),
+    let layers_label = chip_label(labels, &format!("{} 层", layers));
+    let (exit_icon, exit_title, exit_short) = match url.exit_mode.as_str() {
+        "nested" => ("app-window", "出口方式：在出口域名上嵌套打开", "嵌套"),
+        _ => ("external-link", "出口方式：直接跳到目标链接", "直跳"),
     };
     format!(
         "<div class=\"chain\">\
-         <span class=\"chain-chip chain-layers{zero}\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"{layers_title}\" tabindex=\"0\" aria-label=\"{layers_title}\"><svg class=\"icon\"><use href=\"#icon-stack-2\"/></svg><span class=\"chain-num\">{layers}</span></span>\
-         <span class=\"chain-chip chain-exit\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"{exit_title}\" tabindex=\"0\" aria-label=\"{exit_title}\"><svg class=\"icon\"><use href=\"#icon-{exit_icon}\"/></svg></span>\
+         <span class=\"chain-chip chain-layers{zero}\"{trigger} data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"{layers_title}\" tabindex=\"0\" aria-label=\"{layers_title}\"><svg class=\"icon\"><use href=\"#icon-stack-2\"/></svg>{layers_label}</span>\
+         <span class=\"chain-chip chain-exit\"{trigger} data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"{exit_title}\" tabindex=\"0\" aria-label=\"{exit_title}\"><svg class=\"icon\"><use href=\"#icon-{exit_icon}\"/></svg>{exit_label}</span>\
          {tp}{ep}</div>",
-        tp = override_chip("transit", &url.transit_page_override),
-        ep = override_chip("exit", &url.exit_page_override),
+        trigger = if labels {
+            " data-bs-trigger=\"hover focus click\""
+        } else {
+            ""
+        },
+        exit_label = chip_label(labels, exit_short),
+        tp = override_chip("transit", &url.transit_page_override, labels),
+        ep = override_chip("exit", &url.exit_page_override, labels),
     )
 }
 
+/// 卡片里图标后面的短说明；表格里不显示
+fn chip_label(show: bool, text: &str) -> String {
+    if show {
+        format!("<span class=\"chain-label\">{}</span>", text)
+    } else {
+        String::new()
+    }
+}
+
 /// 一个页面覆盖开关的小图标：跟随全局是灰色线框，强制开是主色实心，强制关是灰色线框加斜杠
-fn override_chip(kind: &str, value: &str) -> String {
+fn override_chip(kind: &str, value: &str, labels: bool) -> String {
     let (icon, label) = match kind {
         "transit" => ("door-enter", "中转页"),
         _ => ("door-exit", "出口页"),
     };
-    let (state, state_label) = match value {
-        "on" => ("is-on", "强制开"),
-        "off" => ("is-off", "强制关"),
-        _ => ("is-follow", "跟随全局"),
+    let (state, state_label, short) = match value {
+        "on" => ("is-on", "强制开", "开"),
+        "off" => ("is-off", "强制关", "关"),
+        _ => ("is-follow", "跟随全局", "跟随"),
     };
     let title = format!("{}：{}", label, state_label);
     format!(
-        "<span class=\"chain-chip chain-toggle {state}\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"{title}\" tabindex=\"0\" aria-label=\"{title}\"><svg class=\"icon\"><use href=\"#icon-{icon}\"/></svg></span>"
+        "<span class=\"chain-chip chain-toggle {state}\"{trigger} data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"{title}\" tabindex=\"0\" aria-label=\"{title}\"><svg class=\"icon\"><use href=\"#icon-{icon}\"/></svg>{short_label}</span>",
+        trigger = if labels {
+            " data-bs-trigger=\"hover focus click\""
+        } else {
+            ""
+        },
+        short_label = chip_label(labels, short),
     )
 }
 
@@ -464,7 +496,10 @@ pub fn domains_body(domains: &[DomainView]) -> String {
 // Short links
 // ============================================================================
 
-/// `visits` holds, per short link, the people of today and of the last 7 days
+/// `visits` holds, per short link, the people of today and of the last 7 days.
+///
+/// 宽屏用表格；窄屏（≤991px）用一张短链一张卡片。两套结构取自同一份数据：表格保持原样，
+/// 卡片从上到下逐行左对齐，不依赖表格的列宽。
 pub fn urls_body(
     urls: &[UrlView],
     categories: &[CategoryView],
@@ -488,9 +523,11 @@ pub fn urls_body(
         ));
     }
     let mut html = format!(
-        "<div class=\"page-toolbar\"><label class=\"page-toolbar-label\">分类筛选：</label><select id=\"category-filter\" class=\"form-select\" style=\"width:auto;max-width:200px\">{}</select>\
-         <input type=\"search\" id=\"url-search\" class=\"form-control url-search\" placeholder=\"搜索编号、名称、短码或目标网址\" aria-label=\"搜索短链\" autocomplete=\"off\"><span class=\"page-toolbar-spacer\"></span><span class=\"page-toolbar-sub\" id=\"url-count\">共 {} 条</span>\
-         <a class=\"btn btn-primary\" href=\"/admin/urls/new\"><svg class=\"icon\"><use href=\"#icon-plus\"/></svg>新建短链</a></div>",
+        "<div class=\"page-toolbar urls-toolbar\">\
+         <div class=\"urls-toolbar-filters\"><label class=\"page-toolbar-label\" for=\"category-filter\">分类筛选：</label><select id=\"category-filter\" class=\"form-select urls-filter-select\">{}</select>\
+         <input type=\"search\" id=\"url-search\" class=\"form-control url-search\" placeholder=\"搜索编号、名称、短码或目标网址\" aria-label=\"搜索短链\" autocomplete=\"off\"></div>\
+         <div class=\"urls-toolbar-actions\"><span class=\"page-toolbar-sub\" id=\"url-count\">共 {} 条</span>\
+         <a class=\"btn btn-primary\" href=\"/admin/urls/new\"><svg class=\"icon\"><use href=\"#icon-plus\"/></svg>新建短链</a></div></div>",
         options,
         urls.len()
     );
@@ -539,8 +576,53 @@ pub fn urls_body(
             cats = category_cell(u),
         ));
     }
-    html.push_str("</tbody></table></div></div>");
+    html.push_str("</tbody></table></div>");
+    // 窄屏卡片：表格在 ≤991px 被隐藏，只显示这一份
+    html.push_str("<ul class=\"url-cards\" role=\"list\">");
+    for u in urls {
+        let (today, week) = visits.get(&u.id).copied().unwrap_or((0, 0));
+        html.push_str(&url_card(u, today, week));
+    }
+    html.push_str("</ul></div>");
     html
+}
+
+/// 窄屏下单条短链的卡片：编号和名称同一行，其余字段各占一行，左边线一致。
+fn url_card(u: &UrlView, today: i64, week: i64) -> String {
+    // 没有备注就不生成这一行
+    let note = u
+        .note
+        .as_deref()
+        .filter(|n| !n.is_empty())
+        .map(|n| {
+            format!(
+                "<button type=\"button\" class=\"url-card-note\" data-action=\"expand-note\" aria-expanded=\"false\" title=\"{}\" aria-label=\"备注：{}\">{}</button>",
+                esc(n),
+                esc(n),
+                esc(n)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "<li class=\"url-card\" data-id=\"{id}\" data-name=\"{name_attr}\" data-code=\"{code_attr}\" data-entry=\"{entry_attr}\" data-target=\"{target_attr}\">\
+         <div class=\"url-card-row url-card-top\"><span class=\"badge bg-blue-lt url-card-id\">#{id}</span><div class=\"url-card-name\" title=\"{name_attr}\">{name}</div>\
+         <div class=\"cell-actions url-card-actions\"><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{id}/edit\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"编辑\" aria-label=\"编辑\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-url\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"删除\" aria-label=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div></div>\
+         {note}\
+         <div class=\"url-card-row url-card-addr\">{short}</div>\
+         <div class=\"url-card-row url-card-target\"><svg class=\"icon url-card-target-icon\"><use href=\"#icon-link\"/></svg><a class=\"target-link\" href=\"{link}\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"{link}\">{link}</a></div>\
+         <div class=\"url-card-row url-card-meta\"><div class=\"url-card-chain\">{chain}</div><div class=\"url-card-people\"><span>今日 <b>{today}</b></span><span class=\"people-sep\">/</span><span>近 7 天 <b>{week}</b></span></div></div>\
+         <div class=\"url-card-row url-card-cats\">{cats}</div></li>",
+        id = u.id,
+        name_attr = esc(&u.name),
+        code_attr = esc(u.short_code.as_deref().unwrap_or("")),
+        entry_attr = esc(&u.entry_domain),
+        target_attr = esc(&u.link),
+        name = esc(&u.name),
+        short = short_link_cell(u),
+        link = esc(&u.link),
+        chain = chain_card(u),
+        cats = category_cell(u),
+    )
 }
 
 fn select_options(options: &[(&str, &str)], selected: &str) -> String {
