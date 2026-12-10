@@ -10,13 +10,17 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use time::OffsetDateTime;
 use tower_sessions::session::{Id, Record};
 use tower_sessions::session_store::{self, Error as StoreError, SessionStore};
 
+use super::auth::{Credentials, VersionedCredentials};
+use super::AdminError;
+
 /// 会话表名，启动时由 `storage::schema` 建好
 const TABLE: &str = "admin_sessions";
+pub(super) const SESSION_VERSION_KEY: &str = "credential_version";
 
 /// SQLite 里的会话存储。多个实例指向同一个库文件时共享同一份数据，这正是重启后仍然有效的
 /// 原因；指向不同库文件的实例互不影响。
@@ -59,6 +63,57 @@ impl SqliteSessionStore {
         })
     }
 
+    pub(super) async fn account(&self) -> Result<Option<VersionedCredentials>, AdminError> {
+        self.run(|conn| {
+            conn.query_row(
+                "SELECT username, password_hash, version FROM admin_account WHERE id = 1",
+                [],
+                |row| {
+                    Ok(VersionedCredentials {
+                        credentials: Credentials {
+                            username: row.get(0)?,
+                            password_hash: row.get(1)?,
+                        },
+                        version: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+        })
+        .await
+        .map_err(account_store_error)
+    }
+
+    /// 只提交基于当前版本的变更。凭据和会话版本在同一次事务中生效。
+    pub(super) async fn replace_account(
+        &self,
+        account: VersionedCredentials,
+    ) -> Result<bool, AdminError> {
+        self.run(move |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version = tx
+                .query_row("SELECT version FROM admin_account WHERE id = 1", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .optional()?
+                .unwrap_or(0);
+            if version != account.version {
+                return Ok(false);
+            }
+            let next = version.checked_add(1).ok_or(rusqlite::Error::InvalidQuery)?;
+            tx.execute(
+                "INSERT INTO admin_account (id, username, password_hash, version) VALUES (1, ?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET username = excluded.username,
+                    password_hash = excluded.password_hash, version = excluded.version",
+                (account.credentials.username, account.credentials.password_hash, next),
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+        .await
+        .map_err(account_store_error)
+    }
+
     /// 当前存了多少条会话（测试用：确认退出登录真的删掉了那一行）
     #[cfg(test)]
     pub fn count(&self) -> rusqlite::Result<i64> {
@@ -83,6 +138,11 @@ impl SqliteSessionStore {
         .map_err(|err| StoreError::Backend(err.to_string()))?
         .map_err(|err| StoreError::Backend(err.to_string()))
     }
+}
+
+fn account_store_error(err: StoreError) -> AdminError {
+    tracing::error!(error = %err, "管理员账号数据库操作失败");
+    AdminError::Internal("暂时无法读取或保存管理员账号，请稍后重试".to_string())
 }
 
 fn encode(record: &Record) -> session_store::Result<String> {
@@ -173,17 +233,22 @@ impl SessionStore for SqliteSessionStore {
         Box::pin(async move {
             let id = session_id.to_string();
             let now = OffsetDateTime::now_utc().unix_timestamp();
-            let row: Option<(String, i64)> = self
+            let row: Option<(String, i64, i64)> = self
                 .run(move |conn| {
                     let found = conn
                         .query_row(
-                            &format!("SELECT data, expires_at FROM {} WHERE id = ?1", TABLE),
+                            &format!(
+                                "SELECT data, expires_at,
+                                    COALESCE((SELECT version FROM admin_account WHERE id = 1), 0)
+                                 FROM {} WHERE id = ?1",
+                                TABLE
+                            ),
                             [&id],
-                            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                         )
                         .optional()?;
                     // 过期就删掉，按未登录处理
-                    if matches!(found, Some((_, expires_at)) if expires_at <= now) {
+                    if matches!(found, Some((_, expires_at, _)) if expires_at <= now) {
                         conn.execute(&format!("DELETE FROM {} WHERE id = ?1", TABLE), [&id])?;
                         return Ok(None);
                     }
@@ -191,11 +256,19 @@ impl SessionStore for SqliteSessionStore {
                 })
                 .await?;
 
-            let Some((data, expires_at)) = row else {
+            let Some((data, expires_at, version)) = row else {
                 return Ok(None);
             };
-            let data =
+            let data: std::collections::HashMap<String, serde_json::Value> =
                 serde_json::from_str(&data).map_err(|err| StoreError::Decode(err.to_string()))?;
+            // 没有版本字段的旧会话仅在首次修改凭据前有效。旧请求即使写回，也不能恢复登录。
+            let session_version = match data.get(SESSION_VERSION_KEY) {
+                Some(value) => value.as_i64(),
+                None => Some(0),
+            };
+            if session_version != Some(version) {
+                return Ok(None);
+            }
             let expiry_date = match OffsetDateTime::from_unix_timestamp(expires_at) {
                 Ok(value) => value,
                 // 存进去的时间戳读不回来，只能按过期处理

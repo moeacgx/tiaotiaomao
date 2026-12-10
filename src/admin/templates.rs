@@ -80,6 +80,11 @@ pub fn layout_with_actions(
     } else {
         ""
     };
+    let account_current = if active == "account" {
+        " aria-current=\"page\""
+    } else {
+        ""
+    };
     let mut menu = String::new();
     for (key, href, label, icon) in MENU {
         let active_class = if key == active { " active" } else { "" };
@@ -122,6 +127,9 @@ pub fn layout_with_actions(
 <div class="aside-user-name">{user}</div>
 <small class="aside-user-role">管理员</small>
 </div>
+<a class="btn btn-ghost btn-sm aside-account-link" href="/admin/account"{account_current}>
+<svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>账号设置
+</a>
 </div>
 <form method="post" action="/admin/logout" style="margin:0">
 <button type="submit" class="btn btn-ghost btn-sm w-100">
@@ -153,6 +161,7 @@ pub fn layout_with_actions(
         active = esc(active),
         menu = menu,
         user = esc(user),
+        account_current = account_current,
         body = body,
         version = crate::update::CURRENT_VERSION,
         update_button = update_button,
@@ -160,7 +169,7 @@ pub fn layout_with_actions(
     )
 }
 
-pub fn login_page(error: Option<&str>) -> String {
+pub fn login_page(error: Option<&str>, account_updated: bool) -> String {
     let error_html = match error {
         Some(e) => format!(
             "<div class=\"alert alert-danger\">\
@@ -168,6 +177,10 @@ pub fn login_page(error: Option<&str>) -> String {
              <div class=\"alert-content\">{}</div></div>",
             esc(e)
         ),
+        None if account_updated => {
+            "<div class=\"alert alert-success\" role=\"status\">账号设置已保存，请重新登录。</div>"
+                .to_string()
+        }
         None => String::new(),
     };
     format!(
@@ -209,6 +222,72 @@ pub fn login_page(error: Option<&str>) -> String {
 </html>"##,
         error = error_html,
         icons_sprite = TABLER_ICONS_SPRITE,
+    )
+}
+
+pub(super) fn account_body(username: &str) -> String {
+    format!(
+        r##"<p class="text-secondary mb-3">保存任一修改后，所有设备都需重新登录。</p>
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <form class="card" action="/admin/api/account/username" method="post" data-account-form novalidate>
+      <div class="card-header"><h2 class="card-title">修改用户名</h2></div>
+      <div class="card-body">
+        <div class="form-group mb-3">
+          <label class="form-label" for="account-username">新用户名</label>
+          <input class="form-control" id="account-username" name="username" type="text" value="{username}" autocomplete="username" aria-describedby="account-username-error" required>
+          <div class="form-feedback" id="account-username-error" aria-live="polite"></div>
+        </div>
+        {name_current}
+        <div class="alert alert-danger mt-3 mb-0" data-account-error role="alert" tabindex="-1" hidden></div>
+      </div>
+      <div class="card-footer"><button type="submit" class="btn btn-primary">保存用户名</button></div>
+    </form>
+  </div>
+  <div class="col-12 col-lg-6">
+    <form class="card" action="/admin/api/account/password" method="post" data-account-form novalidate>
+      <div class="card-header"><h2 class="card-title">修改密码</h2></div>
+      <div class="card-body">
+        <input type="text" name="username" value="{username}" autocomplete="username" hidden>
+        {pass_current}
+        {pass_new}
+        {pass_confirm}
+        <div class="alert alert-danger mt-3 mb-0" data-account-error role="alert" tabindex="-1" hidden></div>
+      </div>
+      <div class="card-footer"><button type="submit" class="btn btn-primary">保存密码</button></div>
+    </form>
+  </div>
+</div>"##,
+        username = esc(username),
+        name_current = account_password_field(
+            "name-current",
+            "current_password",
+            "当前密码",
+            "current-password"
+        ),
+        pass_current = account_password_field(
+            "pass-current",
+            "current_password",
+            "当前密码",
+            "current-password"
+        ),
+        pass_new = account_password_field("pass-new", "new_password", "新密码", "new-password"),
+        pass_confirm = account_password_field(
+            "pass-confirm",
+            "confirm_password",
+            "确认新密码",
+            "new-password"
+        ),
+    )
+}
+
+fn account_password_field(id: &str, name: &str, label: &str, autocomplete: &str) -> String {
+    format!(
+        r#"<div class="form-group mb-3">
+          <label class="form-label" for="account-{id}">{label}</label>
+          <input class="form-control" id="account-{id}" name="{name}" type="password" autocomplete="{autocomplete}" aria-describedby="account-{id}-error" required>
+          <div class="form-feedback" id="account-{id}-error" aria-live="polite"></div>
+        </div>"#
     )
 }
 

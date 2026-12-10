@@ -136,14 +136,10 @@ async fn serve() {
     let session_store =
         admin::SqliteSessionStore::open(&storage_path).expect("无法打开后台会话存储");
 
-    // 管理员账号：ADMIN_USERNAME 默认 admin，ADMIN_PASSWORD 必须设置
-    let admin_username = env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".to_string());
-    let admin_password =
-        env::var("ADMIN_PASSWORD").expect("必须设置环境变量 ADMIN_PASSWORD，管理后台才能登录");
-    let credentials = admin::Credentials::from_password(admin_username.clone(), &admin_password)
-        .expect("无法对管理员密码做哈希");
-    let auth = admin::AdminAuth::new(Some(credentials));
-    tracing::info!("管理员账号：{}", admin_username);
+    // 已从后台保存的凭据优先；尚未保存的安装继续由环境变量引导。
+    let auth = admin::AdminAuth::from_env(&session_store)
+        .await
+        .expect("无法初始化管理员账号");
     tracing::info!(
         "浏览统计按 {} 切分日期（TIAOTIAOMAO_TZ_OFFSET_HOURS）",
         stats::tz_label(stats::tz_offset_hours())

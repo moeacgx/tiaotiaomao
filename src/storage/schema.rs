@@ -155,6 +155,15 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
     super::api_keys::init_tables(conn)?;
     init_plugin_tables(conn)?;
     init_admin_sessions(conn)?;
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS admin_account (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            username TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            version INTEGER NOT NULL CHECK (version > 0)
+        )",
+        [],
+    )?;
 
     Ok(())
 }

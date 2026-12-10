@@ -216,11 +216,13 @@ IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIA
 
 管理后台和主程序在同一个 Rust 进程里，挂在 `/admin` 路径下，用 axum 提供服务端渲染的页面和 JSON 接口。
 
-账号名从环境变量 `ADMIN_USERNAME` 读,没设时用 `admin`。密码从环境变量 `ADMIN_PASSWORD` 读,没设时服务不启动。密码只存 argon2 哈希,仓库里不写死默认密码。
+尚未从后台保存账号设置时，用户名取环境变量 `ADMIN_USERNAME`，默认 `admin`。这时 `ADMIN_PASSWORD` 必须设置。首次从后台保存后，SQLite 的 `admin_account` 单行记录优先，数据库中存用户名、带随机盐的 Argon2 哈希和凭据版本。升级时自动建表，保留现有数据库和环境变量登录方式。保存成功后立即使用新凭据，重启后仍从同一份数据库读取。
 
 登录后的会话用 cookie 维持,标记 HttpOnly 和 SameSite=Lax,路径 `/admin`,默认七天不活动过期;有效期由 `TIAOTIAOMAO_SESSION_HOURS` 调整(旧名 `MULTIHOP_SESSION_HOURS` 仍可用),单位小时,默认 168。Cookie 的 Secure 标记从环境变量 `ADMIN_COOKIE_SECURE` 读取,默认为 `true`,本地调试时可设为 `false`。没登录时,除登录页外的管理路径一律拒绝。登录失败有基本限速:十五分钟内失败五次,封禁五分钟。
 
-会话存在程序自己的 SQLite 库里,表 `admin_sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL, expires_at INTEGER NOT NULL)`:`data` 是序列化后的会话记录,`expires_at` 是 Unix 秒。存储由 `src/admin/session_store.rs` 实现,直接走 rusqlite 的那条连接池之外的独立连接,读写放在阻塞线程里,锁不跨 await。启动时建表并清掉过期行,加载时发现过期就删掉并按未登录处理。所以服务重启——包括内置更新引起的那次重启——之后同一张 cookie 仍然有效,管理员不用重新输密码;退出登录会删掉库里那一行,同一账号多处登录各自一条记录,互不影响。旧版本的库启动时自动补上这张表,原有数据不动。
+会话存在同一 SQLite 文件的 `admin_sessions` 表，由 `src/admin/session_store.rs` 用独立连接在阻塞线程中读写。`data` 保存用户名和登录验证时的凭据版本，`expires_at` 是 Unix 秒。旧会话缺少版本字段时按版本 0 处理，兼容尚未从后台保存过的安装。启动时清理过期行，加载时拒绝过期或版本不符的会话，页面和后台 API 共用这个会话存储。普通重启和升级会保留当前版本的有效会话。退出登录只删除当前会话。
+
+侧栏底部的「账号设置」打开 `GET /admin/account`，分开提交用户名和密码，均需验证当前密码，改密码还要确认新密码。对应写入接口是 `PUT /admin/api/account/username` 和 `PUT /admin/api/account/password`。两者共用后台登录检查与 JSON 请求约定，浏览器以同源方式发请求，Cookie 使用 SameSite=Lax，接口未开放跨域。保存事务比较旧版本，再同时更新凭据与版本，所有设备的旧会话随即失效。同一版本的并发修改至多一项成功，先前验证的登录或并发写回仍带旧版本，下次加载时会被拒绝。
 
 改动走独立的 JSON 接口，和只读的页面分开。新添加的根域名先是没入池，保存域名时不调用 Cloudflare，也不跑跳转引擎。删除域名只删池里的记录。
 

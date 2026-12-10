@@ -8,8 +8,8 @@ use tower_sessions::{Expiry, SessionManagerLayer};
 
 use super::handlers::{self, AppState};
 use super::{
-    api_docs, api_urls, api_v1, key_api, mcp_http, pages, plugin_api, plugins, stats, stats_api,
-    targets_api, update_api,
+    account, api_docs, api_urls, api_v1, key_api, mcp_http, pages, plugin_api, plugins, stats,
+    stats_api, targets_api, update_api,
 };
 
 /// 登录后多久不活动就过期，默认七天
@@ -71,6 +71,9 @@ pub fn create_admin_router(state: AppState) -> Router {
         .route("/admin/switches", get(pages::switches))
         .route("/admin/monitor", get(pages::monitor))
         .route("/admin/cloudflare", get(pages::cloudflare))
+        .route("/admin/account", get(account::page))
+        .route("/admin/api/account/username", put(account::change_username))
+        .route("/admin/api/account/password", put(account::change_password))
         .route("/admin/api", get(pages::api_docs_page))
         .route("/admin/integrations", get(pages::integrations))
         // Domain pools

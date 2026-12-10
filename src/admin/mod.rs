@@ -1,3 +1,4 @@
+mod account;
 mod api_docs;
 mod api_docs_templates;
 mod api_templates;
@@ -25,7 +26,9 @@ mod tests;
 mod update_api;
 mod validate;
 
-pub use auth::{AdminAuth, Credentials};
+pub use auth::AdminAuth;
+#[cfg(test)]
+pub use auth::Credentials;
 pub use routes::create_admin_router;
 pub use session_store::SqliteSessionStore;
 

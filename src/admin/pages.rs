@@ -13,12 +13,14 @@ use tower_sessions::Session;
 
 use crate::admin::api_docs_templates;
 use crate::admin::api_templates;
+use crate::admin::auth::VerifyError;
 use crate::admin::dashboard_templates;
 use crate::admin::handlers::{
     build_category_views, build_domain_views, build_url_view, build_url_views, is_authenticated,
     AppState, SESSION_USER_KEY,
 };
 use crate::admin::plugins::{cloudflare_overview, MonitorJob};
+use crate::admin::session_store::SESSION_VERSION_KEY;
 use crate::admin::stats::build_stats;
 use crate::admin::stats_api;
 use crate::admin::stats_templates;
@@ -29,7 +31,7 @@ use crate::core::Core;
 use crate::stats::DayRanges;
 use crate::storage::{DomainPool, StorageError};
 
-async fn current_user(session: &Session) -> Option<String> {
+pub(super) async fn current_user(session: &Session) -> Option<String> {
     session.get::<String>(SESSION_USER_KEY).await.ok().flatten()
 }
 
@@ -137,11 +139,17 @@ pub async fn admin_root(session: Session) -> Redirect {
     }
 }
 
-pub async fn login_page(session: Session) -> Response {
+pub async fn login_page(
+    session: Session,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     if is_authenticated(&session).await {
         return Redirect::to("/admin/dashboard").into_response();
     }
-    Html(templates::login_page(None)).into_response()
+    let account_updated = query
+        .get("account_updated")
+        .is_some_and(|value| value == "1");
+    Html(templates::login_page(None, account_updated)).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,35 +163,51 @@ pub async fn login_post(
     session: Session,
     Form(form): Form<LoginForm>,
 ) -> Response {
+    let account = match state.auth.account(&state.sessions).await {
+        Ok(account) => account,
+        Err(err) => return login_error(error_status(&err), &error_message(&err)),
+    };
     match state
         .auth
-        .verify(form.username.trim(), &form.password)
+        .verify(&account.credentials, form.username.trim(), form.password)
         .await
     {
-        Ok(()) => {
-            // a fresh session id for the new login
-            let _ = session.cycle_id().await;
-            if session
-                .insert(SESSION_USER_KEY, form.username.trim().to_string())
-                .await
-                .is_err()
-            {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Html(templates::login_page(Some(
-                        "登录失败：无法创建会话，请稍后重试",
-                    ))),
-                )
-                    .into_response();
-            }
-            Redirect::to("/admin/dashboard").into_response()
+        Ok(()) => {}
+        Err(VerifyError::Invalid) => {
+            return login_error(StatusCode::UNAUTHORIZED, "用户名或密码错误")
         }
-        Err(message) => (
-            StatusCode::UNAUTHORIZED,
-            Html(templates::login_page(Some(&message))),
-        )
-            .into_response(),
+        Err(VerifyError::Throttled) => {
+            return login_error(StatusCode::UNAUTHORIZED, "登录失败次数过多，请稍后再试")
+        }
+        Err(VerifyError::Unavailable) => {
+            return login_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "暂时无法验证密码，请稍后重试",
+            )
+        }
     }
+
+    // 会话使用验证时的版本，防止凭据变更期间通过旧密码验证的登录获得新权限。
+    if session.cycle_id().await.is_err()
+        || session
+            .insert(SESSION_VERSION_KEY, account.version)
+            .await
+            .is_err()
+        || session
+            .insert(SESSION_USER_KEY, account.credentials.username)
+            .await
+            .is_err()
+    {
+        return login_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "登录失败：无法创建会话，请稍后重试",
+        );
+    }
+    Redirect::to("/admin/dashboard").into_response()
+}
+
+fn login_error(status: StatusCode, message: &str) -> Response {
+    (status, Html(templates::login_page(Some(message), false))).into_response()
 }
 
 pub async fn logout(session: Session) -> Redirect {
