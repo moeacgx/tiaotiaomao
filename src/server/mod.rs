@@ -87,16 +87,21 @@ impl PublicConfig {
     /// The address a visitor opens for a short link: `协议://前缀.入口域名[:端口]/短码`. The
     /// admin shows this address, so it has to be written the way `entry_visit` reads it.
     pub fn entry_url(&self, entry_host: &str, short_code: &str) -> String {
-        let port = self.port.map(|p| format!(":{}", p)).unwrap_or_default();
-        format!("{}://{}{}/{}", self.scheme, entry_host, port, short_code)
+        self.url(entry_host, short_code)
     }
 
     fn hop_url(&self, hostname: &str, token: &str, index: usize) -> String {
-        let port = self.port.map(|p| format!(":{}", p)).unwrap_or_default();
-        format!(
-            "{}://{}{}/{}/{}/{}",
-            self.scheme, hostname, port, HOP_PREFIX, token, index
-        )
+        self.url(hostname, format_args!("{HOP_PREFIX}/{token}/{index}"))
+    }
+
+    fn url(&self, hostname: &str, path: impl std::fmt::Display) -> String {
+        let scheme = self.scheme.as_str();
+        match (scheme, self.port) {
+            ("https", Some(443)) | ("http", Some(80)) | (_, None) => {
+                format!("{scheme}://{hostname}/{path}")
+            }
+            (_, Some(port)) => format!("{scheme}://{hostname}:{port}/{path}"),
+        }
     }
 }
 

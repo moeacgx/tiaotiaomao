@@ -1209,7 +1209,14 @@ async fn url_list_renders_a_card_per_link_for_narrow_screens() {
 
 #[tokio::test]
 async fn short_link_apis_return_the_code_and_the_full_address() {
-    let app = App::new("short-api").await;
+    let app = App::with_public(
+        "short-api",
+        PublicConfig {
+            scheme: "https".to_string(),
+            port: Some(443),
+        },
+    )
+    .await;
     app.add_domain("entry.com", "entry", Some("go")).await;
     let created = app.new_url("链接", "go.entry.com").await.json();
     let id = created["id"].as_i64().unwrap();
@@ -1225,11 +1232,31 @@ async fn short_link_apis_return_the_code_and_the_full_address() {
     assert_eq!(list[0]["short_code"], code);
     assert_eq!(list[0]["short_url"], address);
 
+    // 桌面表格和移动卡片的文本、点击链接与复制值都来自同一个短链地址。
+    let page = app.get("/admin/urls").await;
+    assert_eq!(page.status, StatusCode::OK);
+    for markup in [
+        format!("href=\"{address}\""),
+        format!("<code>{address}</code>"),
+        format!("data-action=\"copy\" data-text=\"{address}\""),
+    ] {
+        assert_eq!(page.text.matches(&markup).count(), 2, "{markup}");
+    }
+    assert!(!page.text.contains("https://go.entry.com:443"));
+    assert_eq!(
+        app.core
+            .lock()
+            .unwrap()
+            .storage()
+            .list_short_codes(id)
+            .unwrap(),
+        vec![("go.entry.com".to_string(), code.to_string())]
+    );
+
     // the entry is not pooled yet: the address is shown, with the reason it does not open
     assert_eq!(detail["entry_pooled"], false);
-    let page = app.get("/admin/urls").await.text;
-    assert!(page.contains("入口域名未入池"));
-    assert!(page.contains("Cloudflare"));
+    assert!(page.text.contains("入口域名未入池"));
+    assert!(page.text.contains("Cloudflare"));
 
     // once the entry is pooled the warning goes
     {
