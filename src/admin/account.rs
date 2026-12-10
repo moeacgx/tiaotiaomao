@@ -80,6 +80,10 @@ pub(super) async fn change_password(
     if form.new_password.is_empty() {
         return Ok(field_error("new_password", "请输入新密码"));
     }
+    // 登录页使用单行密码框，浏览器会移除换行符。
+    if form.new_password.contains(['\r', '\n']) {
+        return Ok(field_error("new_password", "新密码不能包含换行符"));
+    }
     if form.new_password != form.confirm_password {
         return Ok(field_error("confirm_password", "两次输入的新密码不一致"));
     }

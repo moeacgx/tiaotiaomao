@@ -88,6 +88,17 @@ async fn wrong_current_password_or_mismatched_confirmation_leaves_account_unchan
         .put(PASSWORD, password_change(ORIGINAL_PASSWORD, "different"))
         .await;
     assert_chinese_error(&mismatch, StatusCode::BAD_REQUEST, "一致");
+    let multiline = app
+        .put(
+            PASSWORD,
+            json!({
+                "current_password": ORIGINAL_PASSWORD,
+                "new_password": "first\nsecond",
+                "confirm_password": "first\nsecond"
+            }),
+        )
+        .await;
+    assert_chinese_error(&multiline, StatusCode::BAD_REQUEST, "换行");
     assert_eq!(app.get("/admin/account").await.status, StatusCode::OK);
     assert_eq!(
         login(&app, ORIGINAL_USER, ORIGINAL_PASSWORD).await.status,
