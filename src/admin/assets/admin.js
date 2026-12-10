@@ -63,7 +63,9 @@
           throw new Error('登录已过期，请重新登录');
         }
         if (!res.ok) {
-          throw new Error((data && data.error) || ('请求失败（状态码 ' + res.status + '）'));
+          var error = new Error((data && data.error) || ('请求失败（状态码 ' + res.status + '）'));
+          if (data && data.field) { error.field = data.field; }
+          throw error;
         }
         return data;
       });
@@ -266,6 +268,73 @@
   function firstInvalid(form) {
     var field = $('.form-group .is-invalid', form);
     if (field) { field.focus(); }
+  }
+
+  function initAccount() {
+    $$('[data-account-form]').forEach(function (form) {
+      var errorBox = $('[data-account-error]', form);
+      var button = $('button[type="submit"]', form);
+      var fields = form.elements;
+      var changingPassword = Boolean(fields.new_password);
+
+      function accountError(input, message) {
+        setError(input, message);
+        input.setAttribute('aria-invalid', 'true');
+      }
+
+      form.addEventListener('input', function (event) {
+        var input = event.target;
+        if (!input.hasAttribute('aria-invalid')) { return; }
+        input.removeAttribute('aria-invalid');
+        input.classList.remove('is-invalid');
+        $('.form-feedback', fieldOf(input)).textContent = '';
+      });
+      if (changingPassword) {
+        fields.confirm_password.addEventListener('blur', function () {
+          if (fields.confirm_password.value && fields.new_password.value !== fields.confirm_password.value) {
+            accountError(fields.confirm_password, '两次输入的新密码不一致');
+          }
+        });
+      }
+
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (button.disabled) { return; }
+        clearErrors(form);
+        $$('[aria-invalid]', form).forEach(function (field) { field.removeAttribute('aria-invalid'); });
+        errorBox.hidden = true;
+
+        var data = { current_password: fields.current_password.value };
+        if (changingPassword) {
+          data.new_password = fields.new_password.value;
+          data.confirm_password = fields.confirm_password.value;
+          if (!data.new_password) { accountError(fields.new_password, '请输入新密码'); }
+          if (data.new_password !== data.confirm_password) {
+            accountError(fields.confirm_password, '两次输入的新密码不一致');
+          }
+        } else {
+          data.username = fields.username.value.trim();
+          if (!data.username) { accountError(fields.username, '请输入新用户名'); }
+        }
+        if ($('.is-invalid', form)) { firstInvalid(form); return; }
+
+        busy(button, true);
+        api('PUT', form.getAttribute('action'), data).then(function () {
+          location.replace('/admin/login?account_updated=1');
+        }).catch(function (error) {
+          var field = fields.namedItem(error.field || '');
+          if (field && fieldOf(field)) {
+            accountError(field, error.message);
+            field.focus();
+          } else {
+            errorBox.textContent = error.message;
+            errorBox.hidden = false;
+            errorBox.focus();
+          }
+          busy(button, false);
+        });
+      });
+    });
   }
 
   // ---------- 时间 ----------
@@ -2235,6 +2304,7 @@
     if (settingsBox) { collapseSet(settingsBox, true); settingsBox.scrollIntoView(); }
   }
   var inits = {
+    account: initAccount,
     domains: initDomains,
     urls: function () { initUrls(); initUrlSearch(); },
     categories: function () { if ($('#category-form')) { initCategories(); } },

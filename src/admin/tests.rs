@@ -39,6 +39,7 @@ struct App {
     sessions: SqliteSessionStore,
 }
 
+mod account_tests;
 mod api_docs_tests;
 mod api_tests;
 mod mcp_tests;

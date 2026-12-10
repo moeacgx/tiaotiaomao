@@ -265,6 +265,16 @@ code {
   color: var(--mh-text-3);
 }
 
+.aside-account-link {
+  flex: none;
+  min-height: 44px;
+}
+
+.aside-account-link[aria-current="page"] {
+  color: var(--mh-primary);
+  background: var(--mh-primary-tint);
+}
+
 /* 页头右上角：当前账号、版本号和「检查更新」，平时只是一行小字 */
 /* 页头：第一行是标题（左）和账号、版本、检查更新（右）；各页自己的操作（如数据统计页的
    日期范围）单独占第二行，靠右，不和右上角挤在一起 */

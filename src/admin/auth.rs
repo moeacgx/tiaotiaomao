@@ -5,11 +5,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
-/// Admin credentials
-#[derive(Debug, Clone)]
+use super::{AdminError, SqliteSessionStore};
+
+/// 单个管理员的用户名与 Argon2 哈希。
+#[derive(Clone)]
 pub struct Credentials {
     pub username: String,
-    password_hash: String,
+    pub(super) password_hash: String,
 }
 
 impl Credentials {
@@ -41,6 +43,18 @@ impl Credentials {
     }
 }
 
+pub(super) struct VersionedCredentials {
+    pub credentials: Credentials,
+    pub version: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum VerifyError {
+    Invalid,
+    Throttled,
+    Unavailable,
+}
+
 /// Login attempt record for rate limiting
 #[derive(Debug)]
 struct LoginAttempt {
@@ -52,7 +66,7 @@ struct LoginAttempt {
 /// Admin authentication manager
 #[derive(Clone)]
 pub struct AdminAuth {
-    credentials: Arc<RwLock<Option<Credentials>>>,
+    bootstrap: Option<Arc<Credentials>>,
     /// Track failed login attempts by username for rate limiting
     failed_attempts: Arc<RwLock<HashMap<String, LoginAttempt>>>,
 }
@@ -61,39 +75,70 @@ impl AdminAuth {
     /// Create new auth manager
     pub fn new(credentials: Option<Credentials>) -> Self {
         Self {
-            credentials: Arc::new(RwLock::new(credentials)),
+            bootstrap: credentials.map(Arc::new),
             failed_attempts: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
-    /// Verify login credentials with rate limiting
-    pub async fn verify(&self, username: &str, password: &str) -> Result<(), String> {
-        // Check rate limit first
-        {
-            let attempts = self.failed_attempts.write().await;
-            if let Some(attempt) = attempts.get(username) {
-                if let Some(blocked_until) = attempt.blocked_until {
-                    if Instant::now() < blocked_until {
-                        return Err("登录失败次数过多，请稍后再试".to_string());
-                    }
-                }
-            }
+    pub async fn from_env(sessions: &SqliteSessionStore) -> Result<Self, AdminError> {
+        if sessions.account().await?.is_some() {
+            return Ok(Self::new(None));
+        }
+        let username = std::env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".to_string());
+        let password = std::env::var("ADMIN_PASSWORD").map_err(|_| {
+            AdminError::Internal("必须设置环境变量 ADMIN_PASSWORD，管理后台才能登录".to_string())
+        })?;
+        let credentials = Credentials::from_password(username, &password)
+            .map_err(|_| AdminError::Internal("无法对管理员密码做哈希".to_string()))?;
+        Ok(Self::new(Some(credentials)))
+    }
+
+    pub(super) async fn account(
+        &self,
+        sessions: &SqliteSessionStore,
+    ) -> Result<VersionedCredentials, AdminError> {
+        if let Some(account) = sessions.account().await? {
+            return Ok(account);
+        }
+        let credentials = self
+            .bootstrap
+            .as_deref()
+            .cloned()
+            .ok_or_else(|| AdminError::Internal("管理员账号尚未配置".to_string()))?;
+        Ok(VersionedCredentials {
+            credentials,
+            version: 0,
+        })
+    }
+
+    /// 登录和账号修改共用限速。密码验证在阻塞线程执行，不持有数据库锁。
+    pub(super) async fn verify(
+        &self,
+        credentials: &Credentials,
+        username: &str,
+        password: String,
+    ) -> Result<(), VerifyError> {
+        let blocked_until = self
+            .failed_attempts
+            .read()
+            .await
+            .get(username)
+            .and_then(|attempt| attempt.blocked_until);
+        if blocked_until.is_some_and(|until| Instant::now() < until) {
+            return Err(VerifyError::Throttled);
         }
 
-        // Verify credentials
-        let creds = self.credentials.read().await;
-        let Some(ref stored_creds) = *creds else {
-            return Err("管理员账号尚未配置".to_string());
+        let valid = if credentials.username == username {
+            let credentials = credentials.clone();
+            tokio::task::spawn_blocking(move || credentials.verify_password(&password))
+                .await
+                .map_err(|_| VerifyError::Unavailable)?
+        } else {
+            false
         };
-
-        if stored_creds.username != username {
+        if !valid {
             self.record_failed_attempt(username).await;
-            return Err("用户名或密码错误".to_string());
-        }
-
-        if !stored_creds.verify_password(password) {
-            self.record_failed_attempt(username).await;
-            return Err("用户名或密码错误".to_string());
+            return Err(VerifyError::Invalid);
         }
 
         // Success - clear failed attempts
@@ -147,48 +192,61 @@ mod tests {
     #[tokio::test]
     async fn test_auth_verification() {
         let creds = Credentials::from_password("admin".to_string(), "secret123").unwrap();
-        let auth = AdminAuth::new(Some(creds));
+        let auth = AdminAuth::new(None);
 
-        assert!(auth.verify("admin", "secret123").await.is_ok());
-        assert!(auth.verify("admin", "wrong").await.is_err());
-        assert!(auth.verify("wronguser", "secret123").await.is_err());
+        assert!(auth
+            .verify(&creds, "admin", "secret123".into())
+            .await
+            .is_ok());
+        assert_eq!(
+            auth.verify(&creds, "admin", "wrong".into()).await,
+            Err(VerifyError::Invalid)
+        );
+        assert_eq!(
+            auth.verify(&creds, "wronguser", "secret123".into()).await,
+            Err(VerifyError::Invalid)
+        );
     }
 
     #[tokio::test]
     async fn test_rate_limiting() {
         let creds = Credentials::from_password("admin".to_string(), "secret123").unwrap();
-        let auth = AdminAuth::new(Some(creds));
+        let auth = AdminAuth::new(None);
 
         // Make 5 failed attempts
         for _ in 0..5 {
-            let _ = auth.verify("admin", "wrong").await;
+            let _ = auth.verify(&creds, "admin", "wrong".into()).await;
         }
 
         // 6th attempt should be blocked
-        let result = auth.verify("admin", "wrong").await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("登录失败次数过多"));
+        let result = auth.verify(&creds, "admin", "wrong".into()).await;
+        assert_eq!(result, Err(VerifyError::Throttled));
 
         // Even correct password should be blocked
-        let result = auth.verify("admin", "secret123").await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("登录失败次数过多"));
+        let result = auth.verify(&creds, "admin", "secret123".into()).await;
+        assert_eq!(result, Err(VerifyError::Throttled));
     }
 
     #[tokio::test]
     async fn test_successful_login_clears_attempts() {
         let creds = Credentials::from_password("admin".to_string(), "secret123").unwrap();
-        let auth = AdminAuth::new(Some(creds));
+        let auth = AdminAuth::new(None);
 
         // Make 3 failed attempts
         for _ in 0..3 {
-            let _ = auth.verify("admin", "wrong").await;
+            let _ = auth.verify(&creds, "admin", "wrong".into()).await;
         }
 
         // Successful login
-        assert!(auth.verify("admin", "secret123").await.is_ok());
+        assert!(auth
+            .verify(&creds, "admin", "secret123".into())
+            .await
+            .is_ok());
 
         // Should be able to try again without being blocked
-        assert!(auth.verify("admin", "secret123").await.is_ok());
+        assert!(auth
+            .verify(&creds, "admin", "secret123".into())
+            .await
+            .is_ok());
     }
 }
