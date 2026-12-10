@@ -491,7 +491,7 @@ fn version_line_uses_the_cargo_version() {
         version_line(),
         format!("tiaotiaomao {}", env!("CARGO_PKG_VERSION"))
     );
-    assert_eq!(version_line(), "tiaotiaomao 1.2.0");
+    assert_eq!(version_line(), "tiaotiaomao 1.3.0");
 }
 
 #[test]
