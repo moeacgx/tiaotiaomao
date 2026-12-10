@@ -137,7 +137,7 @@ jobs:
             echo
             echo "- 首次从后台保存账号设置前，必须设置 \`ADMIN_PASSWORD\`。已有后台保存的凭据时，服务从原数据库读取。其余配置项（\`TIAOTIAOMAO_DB_PATH\`、\`TIAOTIAOMAO_BIND\`、\`TIAOTIAOMAO_PORT\` 等）和升级前一样，不用改。旧的 \`MULTIHOP_\` 名字仍然可用，启动日志会提示改名。"
             echo "- 数据库不需要手动处理，程序启动时会自动迁移旧版数据库；默认库文件现在是 \`tiaotiaomao.db\`，旧版的 \`multihop.db\` 还在、新文件还没有时会继续用旧文件，不会新建空库。升级前建议先备份数据库。"
-            echo "- 服务启动时不会联网。只有后台每天自动检查一次、你点「检查更新」或运行 \`tiaotiaomao update\` 时才访问 GitHub。"
+            echo "- 服务启动时不会联网检查更新。后台每天自动检查一次、手动点「检查更新」或运行 \`tiaotiaomao update\` 时，内置更新才会访问 GitHub。"
             echo "- 本版本只提供 Linux x86_64（glibc）的安装包。Windows 可以在后台检查到新版本，但不能自动更新，请自行编译或手动替换。"
           } > release-notes.md
 
