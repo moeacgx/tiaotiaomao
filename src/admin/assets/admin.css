@@ -2375,6 +2375,13 @@ textarea.form-control {
   max-width: 560px;
 }
 
+.plugin-origin-controls {
+  max-width: 560px;
+}
+.plugin-origin-controls > .form-control {
+  min-width: 10ch;
+}
+
 .plugin-card .form-check-input:focus-visible,
 #plugin-form .btn:focus-visible,
 #plugin-form .form-control:focus-visible {

@@ -165,6 +165,10 @@ pub fn create_admin_router(state: AppState) -> Router {
             "/admin/api/plugins/cloudflare/verify",
             post(plugin_api::verify_cloudflare),
         )
+        .route(
+            "/admin/api/plugins/cloudflare/detect-source-ip",
+            post(plugin_api::detect_source_ip),
+        )
         // Visit statistics
         .route("/admin/stats", get(pages::stats))
         .route("/admin/api/stats/entries", get(stats::get_stats_by_entry))

@@ -4,6 +4,7 @@
 
 use crate::admin::plugin_view::{FieldView, PluginCard};
 use crate::admin::templates::esc;
+use crate::plugins::ENV_SOURCE_IP;
 
 fn plugin_icon(name: &str) -> &'static str {
     match name {
@@ -122,22 +123,44 @@ fn field_html(f: &FieldView) -> String {
     } else {
         String::new()
     };
-    format!(
-        r##"<div class="form-group plugin-field" data-key="{key}"><label class="form-label" for="pf-{key}">{label} {source}</label><input class="form-control" id="pf-{key}" name="{key}" type="{kind}" value="{value}" placeholder="{ph}" autocomplete="off" spellcheck="false"{numeric}><div class="form-feedback"></div><div class="plugin-field-meta"><span data-role="current">{current}</span>{clear}</div><div class="sub"><code>{key}</code>　{hint}</div></div>"##,
+    let origin = f.key == ENV_SOURCE_IP;
+    let input = format!(
+        r##"<input class="form-control" id="pf-{key}" name="{key}" type="{kind}" value="{value}" placeholder="{ph}" autocomplete="off" spellcheck="false"{attrs}>"##,
         key = esc(&f.key),
-        label = esc(&f.label),
-        source = source_badge(f),
         kind = kind,
         value = esc(&value),
         ph = esc(&placeholder),
-        numeric = if f.numeric {
+        attrs = if origin {
+            r##" aria-describedby="plugin-origin-status plugin-origin-hint""##
+        } else if f.numeric {
             " inputmode=\"numeric\""
         } else {
             ""
         },
+    );
+    let (controls, feedback, help) = if origin {
+        (
+            format!(
+                r##"<div class="input-group plugin-origin-controls" data-plugin-origin-auto="{}">{input}<button type="button" class="btn" data-plugin-origin-detect>自动获取</button><button type="button" class="btn" data-plugin-origin-edit>手动编辑</button></div>"##,
+                f.auto_detect_source_ip
+            ),
+            r##"<div id="plugin-origin-status" class="form-hint" role="status"></div>"##,
+            r##"<div class="form-hint" id="plugin-origin-hint">自动获取的是服务器的公网出口地址。使用代理或 NAT 时，请核对实际回源地址，必要时手动填写。</div>"##,
+        )
+    } else {
+        (input, "", "")
+    };
+    format!(
+        r##"<div class="form-group plugin-field" data-key="{key}"><label class="form-label" for="pf-{key}">{label} {source}</label>{controls}<div class="form-feedback"></div>{feedback}<div class="plugin-field-meta"><span data-role="current">{current}</span>{clear}</div><div class="sub"><code>{key}</code>　{hint}</div>{help}</div>"##,
+        key = esc(&f.key),
+        label = esc(&f.label),
+        source = source_badge(f),
+        controls = controls,
+        feedback = feedback,
         current = current,
         clear = clear,
         hint = esc(&f.hint),
+        help = help,
     )
 }
 
@@ -158,20 +181,26 @@ fn settings_hint(card: &PluginCard) -> &'static str {
     }
 }
 
-/// The settings card of one plugin page. It is folded by default: one title row with the status
-/// badge, and the form (one box per setting, save, and for Cloudflare the connection test) opens
-/// on a click on the row. The folded state is kept in the browser under
-/// `tiaotiaomao:collapsed:<plugin>-settings` (the old `multihop:` key is still read).
-pub fn settings_card(card: &PluginCard, fields: &[FieldView]) -> String {
-    let mut boxes = String::new();
-    for f in fields {
-        boxes.push_str(&field_html(f));
-    }
+fn settings_form(card: &PluginCard, fields: &[FieldView]) -> String {
+    let boxes: String = fields.iter().map(field_html).collect();
     let verify = if card.name == "cloudflare" {
         r##"<button type="button" class="btn" data-plugin-verify><svg class="icon"><use href="#icon-plug-connected"/></svg>测试连接</button>"##
     } else {
         ""
     };
+    format!(
+        r##"<form id="plugin-form" data-plugin="{name}" novalidate>{boxes}<div class="plugin-form-actions"><button type="submit" class="btn btn-primary"><svg class="icon"><use href="#icon-device-floppy"/></svg>保存设置</button>{verify}</div><div id="plugin-save-result" class="plugin-verify" role="status"></div>{verify_result}</form><p class="sub mt-3">来源说明：「后台设置」是在这里保存的值，「环境变量」是服务启动时带的值。清除后台设置后，插件改读环境变量。保存后不用重启，下一轮就用新值。密钥保存后只显示末 4 位。</p>"##,
+        name = esc(&card.name),
+        verify_result = if verify.is_empty() {
+            ""
+        } else {
+            r##"<div id="plugin-verify-result" class="plugin-verify" role="status"></div>"##
+        },
+    )
+}
+
+/// 保留状态入口。Cloudflare 在 Tabler 浮窗中编辑，拨测设置仍可在卡片中展开。
+pub fn settings_card(card: &PluginCard, fields: &[FieldView]) -> String {
     let hint = settings_hint(card);
     let hint_html = if hint.is_empty() {
         String::new()
@@ -181,13 +210,20 @@ pub fn settings_card(card: &PluginCard, fields: &[FieldView]) -> String {
             hint
         )
     };
+    let heading = format!(
+        r##"<span class="settings-toggle-icon"><svg class="icon"><use href="#icon-settings"/></svg></span><span class="settings-toggle-text"><span class="settings-toggle-title">插件设置</span>{hint_html}</span><span class="settings-toggle-badge">{}</span>"##,
+        status_badge(card)
+    );
+    let form = settings_form(card, fields);
+    if card.name == "cloudflare" {
+        return format!(
+            r##"<div class="card settings-card" id="plugin-settings" data-plugin="cloudflare" data-status="{status}"><button type="button" class="settings-toggle" id="plugin-settings-toggle" aria-haspopup="dialog" aria-controls="cloudflare-settings-dialog">{heading}<span class="settings-toggle-action"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-right"/></svg></span></button></div><div class="modal modal-blur fade" id="cloudflare-settings-dialog" tabindex="-1" aria-labelledby="cloudflare-settings-title" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable" role="document"><div class="modal-content"><div class="modal-header"><h2 class="modal-title" id="cloudflare-settings-title">Cloudflare 插件设置</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div><div class="modal-body">{form}</div></div></div></div>"##,
+            status = esc(&card.status),
+        );
+    }
     format!(
-        r##"<div class="card settings-card" id="plugin-settings" data-plugin="{name}" data-status="{status}" data-collapse data-collapse-key="{name}-settings" data-open="false"><button type="button" class="settings-toggle" id="plugin-settings-toggle" data-collapse-toggle aria-expanded="false" aria-controls="plugin-settings-body" data-label-closed="展开设置" data-label-open="收起设置"><span class="settings-toggle-icon"><svg class="icon"><use href="#icon-settings"/></svg></span><span class="settings-toggle-text"><span class="settings-toggle-title">插件设置</span>{hint}</span><span class="settings-toggle-badge">{badge}</span><span class="settings-toggle-action"><span data-collapse-label>展开设置</span><svg class="icon collapse-chevron"><use href="#icon-chevron-down"/></svg></span></button><div class="collapse-body" id="plugin-settings-body"><div class="collapse-inner"><div class="card-body"><form id="plugin-form" data-plugin="{name}" novalidate>{boxes}<div class="plugin-form-actions"><button type="submit" class="btn btn-primary"><svg class="icon"><use href="#icon-device-floppy"/></svg>保存设置</button>{verify}</div><div id="plugin-verify-result" class="plugin-verify" role="status"></div></form><p class="sub mt-3">来源说明：「后台设置」是在这里保存的值，「环境变量」是服务启动时带的值。清除后台设置后，插件改读环境变量。保存后不用重启，下一轮就用新值。密钥保存后只显示末 4 位。</p></div></div></div></div>"##,
+        r##"<div class="card settings-card" id="plugin-settings" data-plugin="{name}" data-status="{status}" data-collapse data-collapse-key="{name}-settings" data-open="false"><button type="button" class="settings-toggle" id="plugin-settings-toggle" data-collapse-toggle aria-expanded="false" aria-controls="plugin-settings-body" data-label-closed="展开设置" data-label-open="收起设置">{heading}<span class="settings-toggle-action"><span data-collapse-label>展开设置</span><svg class="icon collapse-chevron"><use href="#icon-chevron-down"/></svg></span></button><div class="collapse-body" id="plugin-settings-body"><div class="collapse-inner"><div class="card-body">{form}</div></div></div></div>"##,
         name = esc(&card.name),
         status = esc(&card.status),
-        hint = hint_html,
-        badge = status_badge(card),
-        boxes = boxes,
-        verify = verify,
     )
 }

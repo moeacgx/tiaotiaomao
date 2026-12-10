@@ -41,6 +41,7 @@ struct App {
 
 mod api_docs_tests;
 mod api_tests;
+mod cloudflare_origin_ip_tests;
 mod mcp_tests;
 mod update_tests;
 
@@ -3178,7 +3179,7 @@ async fn the_flexible_button_reports_a_chinese_reason_and_keeps_the_stored_state
 }
 
 // ============================================================================
-// The settings of the two plugin pages are folded; the status and the results come first
+// 插件设置入口、配置状态与结果顺序
 // ============================================================================
 
 /// The folded settings card of a plugin page: it carries the collapse marks, it is closed in the
@@ -3209,18 +3210,35 @@ fn assert_folded_settings(page: &str, plugin: &str) {
 }
 
 #[tokio::test]
-async fn the_cloudflare_settings_are_folded_and_a_missing_configuration_is_called_out() {
-    let app = App::with_settings("collapse-cf-missing").await;
+async fn cloudflare_settings_show_missing_configuration_and_open_in_a_modal() {
+    let app = App::with_settings("modal-cf-missing").await;
     let page = app.get("/admin/cloudflare").await.text;
-    assert_folded_settings(&page, "cloudflare");
+    let (entry, dialog) = page
+        .split_once("id=\"cloudflare-settings-dialog\"")
+        .unwrap();
+    assert!(entry.contains("aria-haspopup=\"dialog\" aria-controls=\"cloudflare-settings-dialog\""));
+    assert!(!entry.contains("data-collapse-key=\"cloudflare-settings\""));
     assert!(page.contains("data-status=\"missing\""));
     assert!(
         page.contains("缺少配置，点这里填写"),
         "缺配置时标题行要有提示"
     );
     assert!(page.contains("已启用，缺配置"));
-    // the save and test buttons are still there, behind the fold
-    assert!(page.contains("保存设置") && page.contains("测试连接"));
+    let (settings, domains) = dialog.split_once("id=\"cf-note\"").unwrap();
+    for mark in [
+        "tabindex=\"-1\" aria-labelledby=\"cloudflare-settings-title\" aria-hidden=\"true\"",
+        "modal-dialog-scrollable",
+        "data-bs-dismiss=\"modal\" aria-label=\"关闭\"",
+        "id=\"plugin-form\"",
+        "id=\"plugin-save-result\"",
+        "id=\"plugin-verify-result\"",
+        "保存设置",
+        "测试连接",
+    ] {
+        assert!(settings.contains(mark), "浮窗缺少 {mark}");
+    }
+    assert!(domains.contains("id=\"cf-card\""));
+    assert!(domains.contains("data-collapse"));
 }
 
 #[tokio::test]
@@ -3235,7 +3253,7 @@ async fn the_monitor_settings_are_folded_and_a_missing_key_is_called_out() {
 }
 
 #[tokio::test]
-async fn a_complete_configuration_has_no_missing_hint_but_stays_folded() {
+async fn a_complete_configuration_has_no_missing_hint() {
     let app = App::with_settings("collapse-ready").await;
     app.put(CF_SETTINGS, cf_body(&app, "tok-fold-1234")).await;
     app.put(
@@ -3248,7 +3266,11 @@ async fn a_complete_configuration_has_no_missing_hint_but_stays_folded() {
         ("/admin/monitor", "monitor"),
     ] {
         let page = app.get(uri).await.text;
-        assert_folded_settings(&page, plugin);
+        if plugin == "monitor" {
+            assert_folded_settings(&page, plugin);
+        } else {
+            assert!(page.contains("id=\"cloudflare-settings-dialog\" tabindex=\"-1\" aria-labelledby=\"cloudflare-settings-title\" aria-hidden=\"true\""));
+        }
         assert!(page.contains("data-status=\"ready\""), "{}", uri);
         assert!(page.contains("已启用，配置完整"), "{}", uri);
         assert!(!page.contains("缺少配置，点这里填写"), "{}", uri);
@@ -3256,7 +3278,7 @@ async fn a_complete_configuration_has_no_missing_hint_but_stays_folded() {
 }
 
 #[tokio::test]
-async fn a_stopped_plugin_shows_its_state_on_the_folded_row() {
+async fn a_stopped_plugin_shows_its_state_on_the_settings_entry() {
     let app = App::with_settings("collapse-off").await;
     app.put(CF_SETTINGS, cf_body(&app, "tok-off-1234")).await;
     let off = app
@@ -3267,7 +3289,7 @@ async fn a_stopped_plugin_shows_its_state_on_the_folded_row() {
         .await;
     assert_eq!(off.status, StatusCode::OK, "{}", off.text);
     let page = app.get("/admin/cloudflare").await.text;
-    assert_folded_settings(&page, "cloudflare");
+    assert!(page.contains("aria-controls=\"cloudflare-settings-dialog\""));
     assert!(page.contains("data-status=\"disabled\""));
     assert!(page.contains("已停用") && page.contains("插件已停用，不会运行"));
 }
