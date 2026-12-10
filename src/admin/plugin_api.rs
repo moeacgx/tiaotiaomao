@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use axum::extract::{Path, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
@@ -251,6 +253,30 @@ pub async fn verify_cloudflare(
         })
         .await?;
     Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetectSourceIpRequest {}
+
+#[derive(Serialize)]
+pub struct DetectSourceIpResponse {
+    ip: IpAddr,
+}
+
+pub async fn detect_source_ip(
+    _auth: Authed,
+    State(state): State<AppState>,
+    ApiJson(_): ApiJson<DetectSourceIpRequest>,
+) -> Result<Response, AdminError> {
+    let ip = state.source_ip_detector.detect().await.ok_or_else(|| {
+        AdminError::Upstream("无法获取服务器的公网出口地址，请重试或手动填写。".to_string())
+    })?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(DetectSourceIpResponse { ip }),
+    )
+        .into_response())
 }
 
 #[allow(dead_code)]

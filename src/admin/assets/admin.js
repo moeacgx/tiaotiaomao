@@ -1129,8 +1129,7 @@
   // ---------- Cloudflare 页 ----------
   function cloudflareAdd(list, button) {
     if ($('#cf-card').dataset.ready !== 'true') {
-      toast('Cloudflare 的配置还没有填完整，已为你展开「插件设置」，补齐后保存，不用重启', 'err');
-      expandSettings();
+      pluginOpenCloudflareSettings(button);
       return;
     }
     askConfirm({
@@ -1326,13 +1325,12 @@
     });
   }
 
-  function pluginShowResult(ok, text) {
-    var box = $('#plugin-verify-result');
-    if (!box) { toast(text, ok ? 'ok' : 'err'); return; }
+  function pluginShowResult(kind, text, box) {
     box.innerHTML = '';
     var alertEl = document.createElement('div');
-    alertEl.className = 'alert ' + (ok ? 'alert-success' : 'alert-danger');
-    alertEl.innerHTML = '<svg class="icon alert-icon"><use href="#icon-' + (ok ? 'circle-check' : 'alert-circle') + '"/></svg>';
+    alertEl.className = 'alert alert-' + kind;
+    var icon = kind === 'success' ? 'circle-check' : kind === 'danger' ? 'alert-circle' : 'info-circle';
+    alertEl.innerHTML = '<svg class="icon alert-icon" aria-hidden="true"><use href="#icon-' + icon + '"/></svg>';
     var content = document.createElement('div');
     content.className = 'alert-content';
     content.textContent = text;
@@ -1352,12 +1350,124 @@
     return true;
   }
 
+  function pluginInitOriginIp(form, dialog) {
+    var controls = $('[data-plugin-origin-auto]', form);
+    if (!controls || !dialog) { return; }
+    var input = $('input', controls);
+    var detect = $('[data-plugin-origin-detect]', controls);
+    var edit = $('[data-plugin-origin-edit]', controls);
+    var status = $('#plugin-origin-status', form);
+    var save = $('button[type=submit]', form);
+    var auto = controls.dataset.pluginOriginAuto === 'true';
+    var pending = null;
+
+    function showStatus(text, failed) {
+      status.textContent = text;
+      status.classList.toggle('text-danger', failed);
+    }
+
+    function finish() {
+      pending = null;
+      detect.removeAttribute('aria-disabled');
+    }
+
+    function cancel() {
+      if (!pending) { return; }
+      finish();
+      showStatus('', false);
+    }
+
+    function keepInput() {
+      auto = false;
+      cancel();
+      showStatus('', false);
+    }
+
+    function requestIp() {
+      if (pending || save.disabled) { return; }
+      detect.setAttribute('aria-disabled', 'true');
+      showStatus('正在获取服务器的公网出口地址…', false);
+      var request = api('POST', '/admin/api/plugins/cloudflare/detect-source-ip', {});
+      pending = request;
+      request.then(function (result) {
+        if (pending !== request) { return; }
+        if (!result || typeof result.ip !== 'string') { throw new Error('服务器返回的地址无效'); }
+        auto = false;
+        finish();
+        input.value = result.ip;
+        showStatus('已填入公网出口地址。请核对并保存设置。', false);
+      }).catch(function () {
+        if (pending !== request) { return; }
+        finish();
+        showStatus('无法获取服务器的公网出口地址，请重试或手动填写。', true);
+      });
+    }
+
+    input.addEventListener('input', keepInput);
+    form.addEventListener('submit', keepInput);
+    edit.addEventListener('click', function () {
+      keepInput();
+      input.focus();
+      input.select();
+    });
+    detect.addEventListener('click', requestIp);
+    dialog.addEventListener('shown.bs.modal', function () {
+      if (auto) { requestIp(); }
+    });
+    dialog.addEventListener('hide.bs.modal', cancel);
+  }
+
+  function pluginOpenCloudflareSettings(opener) {
+    var Modal = modalClass();
+    if (!Modal) {
+      toast('页面组件没有加载完整，请刷新页面后重试', 'err');
+      return;
+    }
+    Modal.getOrCreateInstance($('#cloudflare-settings-dialog')).show(opener);
+  }
+
   function pluginInitForm() {
     var form = $('#plugin-form');
     if (!form) { return; }
     var plugin = form.dataset.plugin;
+    var saveResult = $('#plugin-save-result', form);
+    var verifyResult = $('#plugin-verify-result', form);
+    var dialog = $('#cloudflare-settings-dialog');
+    var trigger = $('#plugin-settings-toggle');
+    var opener = trigger;
+    if (dialog) {
+      trigger.addEventListener('click', function () { pluginOpenCloudflareSettings(trigger); });
+      dialog.addEventListener('show.bs.modal', function (e) { opener = e.relatedTarget || trigger; });
+      dialog.addEventListener('hidden.bs.modal', function () { opener.focus(); });
+      pluginInitOriginIp(form, dialog);
+      if (window.location.hash === '#plugin-settings') {
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+        pluginOpenCloudflareSettings(trigger);
+      }
+    }
+
+    function confirmClear(options, button) {
+      if (!dialog) { return pluginConfirm(options); }
+      var Modal = modalClass();
+      var settings = Modal.getOrCreateInstance(dialog);
+      var source = opener;
+      // Tabler 一次只管理一个浮窗的焦点，确认后再回到设置表单。
+      return new Promise(function (resolve) {
+        dialog.addEventListener('hidden.bs.modal', function () {
+          pluginConfirm(options).then(function (yes) {
+            dialog.addEventListener('shown.bs.modal', function () { button.focus(); }, { once: true });
+            settings.show(source);
+            resolve(yes);
+          });
+        }, { once: true });
+        settings.hide();
+      });
+    }
+
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      var button = $('button[type=submit]', form);
+      if (button.disabled) { return; }
       if (!pluginValidateForm(form)) { return; }
       var settings = {};
       var count = 0;
@@ -1365,15 +1475,15 @@
         var value = input.value.trim();
         if (value) { settings[input.name] = value; count += 1; }
       });
-      if (!count) { pluginShowResult(false, '没有填写要修改的内容。密钥框留空表示不修改。'); return; }
-      var button = $('button[type=submit]', form);
+      if (!count) { pluginShowResult('danger', '没有填写要修改的内容。密钥框留空表示不修改。', saveResult); return; }
+      saveResult.innerHTML = '';
       pluginBusy(button, true);
       api('PUT', '/admin/api/plugins/' + encodeURIComponent(plugin) + '/settings', { settings: settings }).then(function () {
         flash('设置已保存，不用重启，下一轮就会用新值');
         location.reload();
       }, function (err) {
         pluginBusy(button, false);
-        pluginShowResult(false, (err && err.message) || '保存失败');
+        pluginShowResult('danger', (err && err.message) || '保存失败', saveResult);
       });
     });
 
@@ -1382,30 +1492,30 @@
       if (clear) {
         var key = clear.dataset.pluginClear;
         var secret = clear.dataset.secret === 'true';
-        pluginConfirm({
+        confirmClear({
           title: '清除后台设置',
           message: '确定清除「' + clear.dataset.label + '」的后台设置吗？清除后插件改读环境变量' + (secret ? '，保存过的密钥会被删除，不能找回。' : '。'),
           okText: '清除',
           danger: true
-        }).then(function (yes) {
+        }, clear).then(function (yes) {
           if (!yes) { return; }
           api('DELETE', '/admin/api/plugins/' + encodeURIComponent(plugin) + '/settings/' + encodeURIComponent(key)).then(function () {
             flash('已清除后台设置，改读环境变量');
             location.reload();
-          }, fail);
+          }, function (err) { pluginShowResult('danger', (err && err.message) || '清除设置失败', saveResult); });
         });
         return;
       }
       var verify = e.target.closest ? e.target.closest('[data-plugin-verify]') : null;
       if (verify) {
         pluginBusy(verify, true);
-        pluginShowResult(true, '正在连接 Cloudflare…');
+        pluginShowResult('info', '正在连接 Cloudflare…', verifyResult);
         api('POST', '/admin/api/plugins/cloudflare/verify').then(function (res) {
           pluginBusy(verify, false);
-          pluginShowResult(res.ok, res.message);
+          pluginShowResult(res.ok ? 'success' : 'danger', res.message, verifyResult);
         }, function (err) {
           pluginBusy(verify, false);
-          pluginShowResult(false, (err && err.message) || '测试连接失败');
+          pluginShowResult('danger', (err && err.message) || '测试连接失败', verifyResult);
         });
       }
     });
@@ -1479,14 +1589,6 @@
       collapseSet(box, next);
       if (key) { collapseStore(key, next); }
     });
-  }
-  function expandSettings() {
-    var box = $('#plugin-settings');
-    if (!box) { return; }
-    collapseSet(box, true);
-    var field = $('#plugin-form input', box);
-    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (field) { window.setTimeout(function () { field.focus({ preventScroll: true }); }, 300); }
   }
 
   // ---------- 数据统计页（首页） ----------
@@ -2301,7 +2403,10 @@
   // 从插件管理页点「设置」进来：带 #plugin-settings，直接展开（不改记住的状态）
   if (window.location.hash === '#plugin-settings') {
     var settingsBox = $('#plugin-settings');
-    if (settingsBox) { collapseSet(settingsBox, true); settingsBox.scrollIntoView(); }
+    if (settingsBox && settingsBox.hasAttribute('data-collapse')) {
+      collapseSet(settingsBox, true);
+      settingsBox.scrollIntoView();
+    }
   }
   var inits = {
     account: initAccount,

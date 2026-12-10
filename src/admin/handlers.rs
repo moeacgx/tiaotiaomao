@@ -38,6 +38,8 @@ pub struct AppState {
     pub monitor_job: Arc<std::sync::Mutex<MonitorJob>>,
     /// Refuse to start a check while `BOCE_API_KEY` is unset. Tests with a mock vendor turn it off.
     pub require_boce_key: bool,
+    /// Cloudflare 设置页用来查询服务器公网出口的独立客户端。
+    pub(super) source_ip_detector: crate::plugins::cloudflare::SourceIpDetector,
     /// The built-in update: where releases come from, which file is replaced
     pub update: Arc<crate::update::Updater>,
     /// 后台登录会话的存储；正式运行时落在程序自己的库文件里，重启不掉线
@@ -57,6 +59,7 @@ impl AppState {
             public,
             monitor_job: Arc::new(std::sync::Mutex::new(MonitorJob::default())),
             require_boce_key: true,
+            source_ip_detector: crate::plugins::cloudflare::SourceIpDetector::new(),
             update: Arc::new(crate::update::Updater::from_env()),
             sessions,
         }

@@ -150,7 +150,9 @@ IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIA
 
 短链表的搜索也在这个脚本里（`initStatsSearch`，匹配函数是 `statsMatch`），全部在浏览器里过滤，不请求接口。按短链接口每行除了 `id`、`name`、`entry_domain`、`short_url`、`categories` 和四个时段的计数，还带 `short_code` 和 `target_url`（目标网址）；页面上每一行把名称、短码、入口地址、目标网址写在 `data-name`、`data-code`、`data-entry`、`data-target` 里，搜索只看这四项。
 
-插件页（`/admin/cloudflare`、`/admin/monitor`）的设置表单收在一张默认折叠的卡片里（`src/admin/plugin_templates.rs` 的 `settings_card`），通用的折叠脚本在 `admin.js` 里：带 `data-collapse` 的区块，状态存在 localStorage 的 `tiaotiaomao:collapsed:<键名>`（1 收起，0 展开；旧键 `multihop:collapsed:` 仍会读），页面上的 `data-open` 是没有记录时的默认值。缺配置或已停用时，折叠的标题行带醒目的徽标和提示，页面上方先放域名状态和检测结果。
+插件页设置由 `src/admin/plugin_templates.rs` 的 `settings_card` 渲染。Cloudflare 页的顶部状态行是 Tabler 设置浮窗入口。拨测页的设置表单在默认折叠的卡片里，通用的折叠脚本在 `admin.js` 里：带 `data-collapse` 的区块，状态存在 localStorage 的 `tiaotiaomao:collapsed:<键名>`（1 收起，0 展开；旧键 `multihop:collapsed:` 仍会读），页面上的 `data-open` 是没有记录时的默认值。缺配置或已停用时，状态行带醒目的徽标和提示，域名状态和检测结果在主页面。
+
+Cloudflare 设置浮窗打开时，如果后台和环境变量都没有有效源站 IP，且输入框尚未改动或填入检测结果，`admin.js` 调用 `POST /admin/api/plugins/cloudflare/detect-source-ip`。接口使用现有的管理员会话和 JSON 请求校验，由服务器独立向固定 HTTPS 地址查询公网出口地址。检测结果只回到表单，保存设置仍走现有的插件配置接口。检测期间关闭浮窗、开始手动编辑或提交表单会忽略这次检测的迟到结果。
 
 ## 对外 API 和 MCP
 

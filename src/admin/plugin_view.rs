@@ -107,6 +107,12 @@ pub struct FieldView {
     pub clearable: bool,
     /// A secret: "已设置（末 4 位 xxxx）". Anything else: the value itself.
     pub display: Option<String>,
+    #[serde(skip)]
+    pub auto_detect_source_ip: bool,
+}
+
+fn valid_source_ip(value: Option<&str>) -> bool {
+    value.is_some_and(|ip| ip.parse::<IpAddr>().is_ok())
 }
 
 pub fn build_fields(settings: &PluginSettings, plugin: &str) -> Vec<FieldView> {
@@ -115,6 +121,10 @@ pub fn build_fields(settings: &PluginSettings, plugin: &str) -> Vec<FieldView> {
         .iter()
         .map(|spec| {
             let (value, source) = settings.resolve(spec.key);
+            let auto_detect_source_ip = spec.key == ENV_SOURCE_IP
+                && !valid_source_ip(value.as_deref())
+                && !(source == Source::Admin
+                    && valid_source_ip(settings.env_value(spec.key).as_deref()));
             let display = value.as_deref().map(|v| {
                 if spec.secret {
                     mask_secret(v)
@@ -139,6 +149,7 @@ pub fn build_fields(settings: &PluginSettings, plugin: &str) -> Vec<FieldView> {
                 is_set: value.is_some(),
                 clearable: source == Source::Admin,
                 display,
+                auto_detect_source_ip,
             }
         })
         .collect()
