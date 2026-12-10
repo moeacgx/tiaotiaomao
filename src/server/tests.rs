@@ -647,6 +647,42 @@ fn hop_urls_use_the_configured_scheme_and_port() {
 }
 
 #[test]
+fn public_urls_omit_only_the_schemes_default_port() {
+    for (scheme, port, suffix) in [
+        ("https", 443, ""),
+        ("http", 80, ""),
+        ("http", 443, ":443"),
+        ("https", 80, ":80"),
+        ("https", 8443, ":8443"),
+    ] {
+        let config = PublicConfig {
+            scheme: scheme.to_string(),
+            port: Some(port),
+        };
+        for host in ["go.example.com", "[2001:db8::443]"] {
+            let origin = format!("{scheme}://{host}{suffix}");
+            let path = "code/a%2Fb?x=%2f&y=:443#part:80";
+            assert_eq!(config.entry_url(host, path), format!("{origin}/{path}"));
+            assert_eq!(
+                config.hop_url(host, "tok", 2),
+                format!("{origin}/_hop/tok/2")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn previously_issued_address_with_default_port_still_opens() {
+    let app = app_with_pools(&[], &[]);
+    let code = create_url_via_admin(&app, url_body(serde_json::json!({}))).await;
+    for host in [ENTRY_HOST, "go.entry1.com:443"] {
+        let entry = get(&app, host, &format!("/{code}")).await;
+        assert_eq!(entry.status, StatusCode::FOUND);
+        assert_eq!(entry.location(), TARGET);
+    }
+}
+
+#[test]
 fn request_host_drops_port_case_and_trailing_dot() {
     let mut headers = HeaderMap::new();
     headers.insert(header::HOST, "Go.Entry1.com.:3102".parse().unwrap());
