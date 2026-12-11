@@ -59,21 +59,17 @@ NS 切换不能靠 API 完成，要在注册商或当前的 NS 托管处改成�
 
 ### NS 未切
 
-zone 是 pending 时，结果是 `ns_not_switched`，带上要切换的 NS。这时 `@`、`*` 记录和 SSL 模式照常完成，边缘证书要等 zone 变成 active 才有，所以不检查。这条根域名不入池。NS 切好之后，对同一条根域名再添加一次：zone、记录、SSL 模式都复用，只补上边缘证书检查，通过就入池。
+zone 是 pending 时，结果是 `ns_not_switched`，带上要切换的 NS。这时 `@`、`*` 记录和 SSL 模式照常完成，边缘证书等 zone 变成 active 再检查。这条根域名暂不入池。NS 切好之后，对同一条根域名再添加一次，复用 zone、记录和 SSL 模式，再完成后续检查。
 
 ## 入池
 
-入池由核心决定。核心拿到结果后：
-
-- 状态是 `success`，并且结果已存入存储，才把这条根域名设为已入池。
-- 其他任何状态，或者存储失败，这条根域名都保持未入池，原因写在结果里。
-- 添加前这条根域名必须已经在池子列表里（未入池）。不在列表里的直接拒绝，不发请求。
+添加前须在域名池登记根域名。新接入流程中，核心先保存插件的 `success` 结果，再验证跳转主机名是否能从公网回源，成功后才入池。插件或公网验证失败时，可查看结果并重试。旧记录沿用此前的入池规则，保存插件的 `success` 结果后即可入池。
 
 ## 运行时
 
-定时任务在主程序启动时一定启动。每一轮开始前先读当前的启用状态和配置：插件被后台停用，或三个必需项缺任何一项，就跳过这一轮，日志里写明原因，新添加的根域名也就一直是未入池。服务照常启动，补上配置后下一轮就会运行，不用重启。
+定时任务随主程序启动。每轮先读取启用状态和配置。插件停用或配置缺失时跳过这一轮，原因写入日志。
 
-定时任务每隔 `TIAOTIAOMAO_CLOUDFLARE_SYNC_SECS` 秒（后台设置或环境变量，默认 600，最小 30）把池子里还没入池的根域名按上面的流程处理一遍，每条单独判断。NS 还没切的根域名，下一轮会再试，切好之后补上边缘证书检查，通过就入池。上次删除失败、正等着重试删除的根域名不会被重新添加。
+定时任务每隔 `TIAOTIAOMAO_CLOUDFLARE_SYNC_SECS` 秒（后台设置或环境变量，默认 600，最小 30）重试尚未入池的旧流程记录，跳过等待删除的域名。后台新增的域名由管理员发起接入和重试。
 
 ## 批量
 
@@ -127,9 +123,9 @@ SSL 用灵活（flexible）模式：访客到 Cloudflare 是 HTTPS，Cloudflare 
 - SSL 模式：https://developers.cloudflare.com/api/resources/zones/subresources/settings/methods/edit/ 和 https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/
 - 通用证书包：https://developers.cloudflare.com/api/resources/ssl/subresources/certificate_packs/methods/list/ 和 https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/
 
-## 后台手动接入
+## 后台发起 Cloudflare 接入
 
-后台的 Cloudflare 页可以对选中的根域名手动跑一遍添加流程，不必等定时任务。手动接入用的是核心插件宿主里的同一份 Cloudflare 插件，走上面同样的流程，每条单独判断，只有 DNS、SSL 模式和边缘证书都成功才入池。手动接入同样读当前配置（后台设置优先，其次环境变量），保存后不用重启。页面只显示每一项的来源，令牌只显示末 4 位。
+启用插件并补齐配置后，域名池的「域名接入」窗口提供「Cloudflare 自动接入」。Cloudflare 页也可以对选中的域名发起添加流程。两处复用核心插件宿主的同一份插件及当前配置。新流程需要额外通过公网回源验证。配置来源会显示在设置中，令牌只显示末 4 位。
 
 ## 改为灵活模式
 

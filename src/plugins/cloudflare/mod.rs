@@ -17,6 +17,7 @@ mod types;
 pub use config::{CloudflareConfig, ENV_ACCOUNT_ID, ENV_API_TOKEN, ENV_SOURCE_IP};
 #[allow(unused_imports)]
 pub use plugin::CloudflarePlugin;
+pub(crate) use source_ip::is_public_unicast;
 pub use source_ip::SourceIpDetector;
 #[allow(unused_imports)]
 pub use types::{

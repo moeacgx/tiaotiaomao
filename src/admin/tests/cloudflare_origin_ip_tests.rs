@@ -37,6 +37,7 @@ async fn mock_ip_service(
         app.sessions.clone(),
     );
     state.source_ip_detector = SourceIpDetector::for_test(url, timeout);
+    state.domain_probe = state.domain_probe.with_fake(Arc::new(|_, _, _| Ok(())));
     app.router = create_admin_router(state);
     server.abort_handle()
 }

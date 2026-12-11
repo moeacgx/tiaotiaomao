@@ -240,7 +240,7 @@ impl JumpEngine {
     }
 
     /// Generate random prefix (3-8 lowercase letters)
-    fn generate_random_prefix<R: Rng>(rng: &mut R) -> String {
+    pub(crate) fn generate_random_prefix<R: Rng>(rng: &mut R) -> String {
         let len = rng.gen_range(3..=8);
         (0..len)
             .map(|_| {

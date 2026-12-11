@@ -242,11 +242,14 @@ pub async fn dashboard(State(state): State<AppState>, session: Session) -> Respo
 }
 
 pub async fn domains(State(state): State<AppState>, session: Session) -> Response {
-    render_page(&state, &session, "domains", "域名池", |core| {
-        Ok(templates::domains_body(&build_domain_views(
-            core.storage(),
-            None,
-        )?))
+    let public = state.public.clone();
+    render_page(&state, &session, "domains", "域名池", move |core| {
+        Ok(templates::domains_body(
+            &build_domain_views(core.storage(), None)?,
+            super::domain_access::cloudflare_available(core),
+            &public.scheme,
+            public.port,
+        ))
     })
     .await
 }
@@ -524,7 +527,8 @@ pub async fn monitor(State(state): State<AppState>, session: Session) -> Respons
 
 pub async fn cloudflare(State(state): State<AppState>, session: Session) -> Response {
     render_page(&state, &session, "cloudflare", "Cloudflare 插件", |core| {
-        let overview = cloudflare_overview(core)?;
+        let mut overview = cloudflare_overview(core)?;
+        overview.config.ready &= core.plugin_enabled(crate::runtime::PLUGIN_CLOUDFLARE);
         Ok(format!(
             "{}{}{}",
             settings_html(core, "cloudflare"),

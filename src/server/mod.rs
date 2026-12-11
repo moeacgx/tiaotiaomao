@@ -12,6 +12,7 @@
 
 mod board;
 mod bot_detect;
+pub(crate) mod domain_check;
 mod html;
 pub(crate) mod ip_store;
 pub(crate) mod ua_info;
@@ -249,6 +250,10 @@ async fn public_handler(
         )
         .into_response();
     };
+
+    if let Some(response) = domain_check::respond(&host, uri.path()) {
+        return response;
+    }
 
     let segments: Vec<&str> = uri.path().split('/').filter(|s| !s.is_empty()).collect();
     let reply = match segments.as_slice() {

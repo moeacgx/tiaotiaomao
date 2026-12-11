@@ -18,6 +18,21 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
         [],
     )?;
 
+    // 已有记录继续沿用原接入流程，后台新建记录显式写入手动接入。
+    let columns = conn
+        .prepare("PRAGMA table_info(root_domains)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<SqlResult<Vec<_>>>()?;
+    if !columns.iter().any(|name| name == "access_mode") {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE root_domains ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'legacy'
+                CHECK(access_mode IN ('legacy', 'manual', 'cloudflare'));
+             ALTER TABLE root_domains ADD COLUMN access_attempt TEXT;
+             COMMIT;",
+        )?;
+    }
+
     // Index for pool queries
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_root_domains_pool ON root_domains(pool)",
@@ -343,6 +358,43 @@ fn migrate_cloudflare_metadata(conn: &Connection) -> SqlResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_domain_access_migration_preserves_pool_membership() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE root_domains (
+                root_domain TEXT PRIMARY KEY, pool TEXT NOT NULL, prefix TEXT, note TEXT,
+                color TEXT, reason TEXT, pooled INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO root_domains (root_domain, pool, prefix, pooled)
+                VALUES ('ready.example', 'entry', 'go', 1), ('pending.example', 'exit', NULL, 0);",
+        )
+        .unwrap();
+        initialize_schema(&conn).unwrap();
+        initialize_schema(&conn).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT access_mode, pooled, access_attempt FROM root_domains ORDER BY pooled")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<SqlResult<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("legacy".into(), false, None),
+                ("legacy".into(), true, None)
+            ]
+        );
+    }
 
     #[test]
     fn old_cloudflare_table_is_migrated_and_keeps_its_rows() {

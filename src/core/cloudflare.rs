@@ -113,6 +113,18 @@ impl Core {
     /// pool list (not pooled yet). Progress is stored after every step that wrote something, so
     /// whatever exists at Cloudflare is recorded even when a later step fails.
     pub fn add_cloudflare_domain(&mut self, root_domain: &str) -> CloudflareAddOutcome {
+        self.configure_cloudflare_domain(root_domain, true)
+    }
+
+    pub fn prepare_cloudflare_domain(&mut self, root_domain: &str) -> CloudflareAddOutcome {
+        self.configure_cloudflare_domain(root_domain, false)
+    }
+
+    fn configure_cloudflare_domain(
+        &mut self,
+        root_domain: &str,
+        legacy_admission: bool,
+    ) -> CloudflareAddOutcome {
         if let Err(e) = self.storage.get_domain(root_domain) {
             return CloudflareAddOutcome::rejected(root_domain, e.to_string());
         }
@@ -144,10 +156,12 @@ impl Core {
         // pooled only on full success that was also stored; every other outcome stays unpooled
         let want_pooled = result.status == DnsAndCertStatus::Success && save_error.is_none();
         let mut outcome = CloudflareAddOutcome::from_result(&result);
-        match storage.update_domain_pooled(root_domain, want_pooled) {
-            Ok(()) => outcome.pooled = want_pooled,
-            Err(e) => {
-                save_error.get_or_insert(format!("updating pooled state failed: {}", e));
+        if legacy_admission {
+            match storage.update_domain_pooled(root_domain, want_pooled) {
+                Ok(()) => outcome.pooled = want_pooled,
+                Err(e) => {
+                    save_error.get_or_insert(format!("updating pooled state failed: {}", e));
+                }
             }
         }
         if let Some(err) = save_error {

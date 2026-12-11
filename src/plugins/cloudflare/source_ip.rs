@@ -48,7 +48,7 @@ impl SourceIpDetector {
     }
 }
 
-fn is_public_unicast(ip: IpAddr) -> bool {
+pub(crate) fn is_public_unicast(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => !matches!(
             ip.octets(),

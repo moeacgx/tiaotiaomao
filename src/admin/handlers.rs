@@ -36,6 +36,7 @@ pub struct AppState {
     /// How public addresses are written (scheme and port), the same setting the jump flow uses
     pub public: Arc<PublicConfig>,
     pub monitor_job: Arc<std::sync::Mutex<MonitorJob>>,
+    pub(super) domain_probe: super::domain_access::DomainProbe,
     /// Refuse to start a check while `BOCE_API_KEY` is unset. Tests with a mock vendor turn it off.
     pub require_boce_key: bool,
     /// Cloudflare 设置页用来查询服务器公网出口的独立客户端。
@@ -58,6 +59,7 @@ impl AppState {
             auth,
             public,
             monitor_job: Arc::new(std::sync::Mutex::new(MonitorJob::default())),
+            domain_probe: super::domain_access::DomainProbe::default(),
             require_boce_key: true,
             source_ip_detector: crate::plugins::cloudflare::SourceIpDetector::new(),
             update: Arc::new(crate::update::Updater::from_env()),
@@ -239,7 +241,7 @@ fn add_one_domain(storage: &mut Storage, req: &AddDomainRequest) -> AddDomainRes
     .and_then(|record| {
         let root = record.root_domain.clone();
         storage
-            .add_domain(record)
+            .register_domain_for_access(record)
             .map(|_| root)
             .map_err(|e| storage_error_message(&e))
     });

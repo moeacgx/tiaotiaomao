@@ -53,7 +53,7 @@ pub const CLOUDFLARE_FIELDS: [FieldSpec; 4] = [
     FieldSpec {
         key: ENV_CLOUDFLARE_INTERVAL,
         label: "同步间隔（秒）",
-        hint: "多久处理一次还没入池的根域名，整数，至少 30，不填按 600 秒",
+        hint: "多久重试一次旧流程的待接入域名，整数，至少 30，不填按 600 秒",
         secret: false,
         numeric: true,
         required: false,

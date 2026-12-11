@@ -148,6 +148,24 @@ async fn get(app: &App, host: &str, path: &str) -> Resp {
     send(app, Method::GET, host, path).await
 }
 
+#[tokio::test]
+async fn domain_check_returns_host_bound_proof_before_admission() {
+    let app = standard_app();
+    let host = "go.pending.example";
+    let nonce = domain_check::nonce();
+    let path = domain_check::path(&nonce);
+    let response = send(&app, Method::HEAD, host, &path).await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT);
+    assert!(response.body.is_empty());
+    assert_eq!(
+        response.headers[domain_check::PROOF_HEADER],
+        domain_check::proof(host, &nonce).as_str()
+    );
+    let unknown = get(&app, host, "/missing").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert!(!unknown.headers.contains_key(domain_check::PROOF_HEADER));
+}
+
 /// Follow a `Location` of this server by hand: the browser would connect to the host in the URL
 async fn follow(app: &App, location: &str) -> Resp {
     let (host, path) = split_location(location);
