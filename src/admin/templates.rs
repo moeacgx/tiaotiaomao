@@ -421,8 +421,7 @@ fn pooled_badge(pooled: bool) -> String {
     if pooled {
         "<span class=\"badge bg-green-lt\">已入池</span>".to_string()
     } else {
-        "<span class=\"badge bg-secondary-lt\">未入池</span> <small style=\"color: #6b7280;\">需要 Cloudflare 接入成功（DNS、SSL 模式和边缘证书都好）后才入池，<a href=\"/admin/cloudflare\">去接入</a></small>"
-            .to_string()
+        "<span class=\"badge bg-secondary-lt\">未入池</span>".to_string()
     }
 }
 
@@ -464,7 +463,7 @@ fn short_link_cell(url: &UrlView) -> String {
     );
     if !url.entry_pooled {
         html.push_str(
-            "<span class=\"addr-flag is-warning\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"入口域名未入池，现在还打不开：入口域名需要 Cloudflare 接入成功后才入池\" tabindex=\"0\" aria-label=\"入口域名未入池\"><svg class=\"icon\"><use href=\"#icon-alert-circle\"/></svg></span>",
+            "<span class=\"addr-flag is-warning\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"入口域名未入池，请在域名池完成接入验证\" tabindex=\"0\" aria-label=\"入口域名未入池\"><svg class=\"icon\"><use href=\"#icon-alert-circle\"/></svg></span>",
         );
     }
     if !url.earlier_short_urls.is_empty() {
@@ -485,9 +484,14 @@ fn notice_no_entry() -> String {
 // Domain pools
 // ============================================================================
 
-pub fn domains_body(domains: &[DomainView]) -> String {
+pub fn domains_body(
+    domains: &[DomainView],
+    cloudflare: bool,
+    scheme: &str,
+    port: Option<u16>,
+) -> String {
     let mut html = String::from(
-        r##"<div class="alert alert-info"><svg class="icon alert-icon"><use href="#icon-info-circle"/></svg><div class="alert-content">新添加的域名先处于「未入池」，不会被抽取。到 <a href="/admin/cloudflare">Cloudflare</a> 页接入成功（DNS、SSL 模式和边缘证书都好）后才会入池。</div></div>
+        r##"<div class="alert alert-info"><svg class="icon alert-icon" aria-hidden="true"><use href="#icon-info-circle"/></svg><div class="alert-content">新域名保存后可在「域名接入」中查看配置指引。验证通过后，域名才可用于跳转。</div></div>
 <div class="card">
 <div class="card-header"><h3 class="card-title">添加域名</h3></div>
 <div class="card-body">
@@ -500,12 +504,13 @@ pub fn domains_body(domains: &[DomainView]) -> String {
 <div class="card-body">
 <form id="domain-form" novalidate>
 <div class="form-grid">
-<div><label class="form-label">域名池<span class="form-required">*</span></label><select id="d-pool" name="pool" class="form-select"><option value="entry">入口池</option><option value="transit">中转池</option><option value="exit">出口池</option></select></div>
-<div><label class="form-label">根域名<span class="form-required">*</span></label><input type="text" id="d-root" name="root_domain" class="form-control" placeholder="例如 example.com" autocomplete="off"><div class="form-feedback"></div></div>
-<div data-entry-only style="display: none;"><label class="form-label">入口前缀<span class="form-required">*</span></label><input type="text" id="d-prefix" name="prefix" class="form-control" placeholder="例如 go" autocomplete="off"><div class="form-hint">入口地址是「前缀.根域名」，添加后前缀不能改。</div><div class="form-feedback"></div></div>
-<div><label class="form-label">备注</label><input type="text" id="d-note" name="note" class="form-control" autocomplete="off"></div>
+<div class="form-group"><label class="form-label" for="d-pool">域名池<span class="form-required">*</span></label><select id="d-pool" name="pool" class="form-select"><option value="entry">入口池</option><option value="transit">中转池</option><option value="exit">出口池</option></select></div>
+<div class="form-group"><label class="form-label" for="d-root">根域名<span class="form-required">*</span></label><input type="text" id="d-root" name="root_domain" class="form-control" placeholder="例如 example.com" autocomplete="off" aria-describedby="d-root-feedback"><div class="form-feedback" id="d-root-feedback"></div></div>
+<div class="form-group" data-entry-only style="display: none;"><label class="form-label" for="d-prefix">入口前缀<span class="form-required">*</span></label><input type="text" id="d-prefix" name="prefix" class="form-control" placeholder="例如 go" autocomplete="off" aria-describedby="d-prefix-hint d-prefix-feedback"><div class="form-hint" id="d-prefix-hint">入口地址是「前缀.根域名」，添加后前缀不能改。</div><div class="form-feedback" id="d-prefix-feedback"></div></div>
+<div><label class="form-label" for="d-note">备注</label><input type="text" id="d-note" name="note" class="form-control" autocomplete="off"></div>
 </div>
-<div class="form-actions"><button type="submit" class="btn btn-primary">添加</button></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">添加并配置接入</button></div>
+<div class="alert alert-danger mt-3" data-domain-add-error role="alert" hidden></div>
 </form>
 </div>
 </div>
@@ -513,9 +518,9 @@ pub fn domains_body(domains: &[DomainView]) -> String {
 <div class="card-body">
 <form id="batch-form" novalidate>
 <div class="form-grid">
-<div class="wide"><label class="form-label">域名池<span class="form-required">*</span></label><select id="b-pool" name="pool" class="form-select"><option value="entry">入口池</option><option value="transit">中转池</option><option value="exit">出口池</option></select></div>
-<div class="wide" data-entry-only style="display: none;"><label class="form-label">默认入口前缀</label><input type="text" id="b-prefix" name="prefix" class="form-control" placeholder="例如 go" autocomplete="off"><div class="form-hint">某一行没写前缀时用它。</div></div>
-<div class="wide"><label class="form-label">域名列表<span class="form-required">*</span></label><textarea id="b-text" name="text" class="form-control" placeholder="每行一个，例如：&#10;a.example.com&#10;b.example.com&#10;入口池可以写成：根域名 前缀 备注"></textarea><div class="form-hint">每行一个域名。同一行里的根域名、前缀、备注用空格、逗号或制表符分开。每一行单独判断，写错的行不影响其他行。</div><div class="form-feedback"></div></div>
+<div class="wide"><label class="form-label" for="b-pool">域名池<span class="form-required">*</span></label><select id="b-pool" name="pool" class="form-select"><option value="entry">入口池</option><option value="transit">中转池</option><option value="exit">出口池</option></select></div>
+<div class="wide" data-entry-only style="display: none;"><label class="form-label" for="b-prefix">默认入口前缀</label><input type="text" id="b-prefix" name="prefix" class="form-control" placeholder="例如 go" autocomplete="off"><div class="form-hint">某一行没写前缀时用它。</div></div>
+<div class="form-group wide"><label class="form-label" for="b-text">域名列表<span class="form-required">*</span></label><textarea id="b-text" name="text" class="form-control" placeholder="每行一个，例如：&#10;a.example.com&#10;b.example.com&#10;入口池可以写成：根域名 前缀 备注" aria-describedby="b-text-hint b-text-feedback"></textarea><div class="form-hint" id="b-text-hint">每行一个域名。同一行里的根域名、前缀、备注用空格、逗号或制表符分开。每一行单独判断，写错的行不影响其他行。</div><div class="form-feedback" id="b-text-feedback"></div></div>
 </div>
 <div class="form-actions"><button type="submit" class="btn btn-primary">批量添加</button></div>
 <div id="batch-result"></div>
@@ -529,7 +534,7 @@ pub fn domains_body(domains: &[DomainView]) -> String {
     for pool in ["entry", "transit", "exit"] {
         let rows: Vec<&DomainView> = domains.iter().filter(|d| d.pool == pool).collect();
         html.push_str(&format!(
-            "<section class=\"card\" id=\"pool-{pool}\" data-pool=\"{pool}\"><div class=\"card-header\"><h3 class=\"card-title\">{label}<span class=\"card-sub\">共 {n} 个，已入池 {p} 个</span></h3>\
+            "<section class=\"card\" id=\"pool-{pool}\" data-pool=\"{pool}\"><div class=\"card-header\"><h3 class=\"card-title\">{label}<span class=\"card-sub\">共 {n} 个，可用 <span data-access-count>{p}</span> 个</span></h3>\
              <div class=\"card-actions\"><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-selected\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg>删除选中</button></div></div>",
             pool = pool,
             label = pool_label(pool),
@@ -544,7 +549,7 @@ pub fn domains_body(domains: &[DomainView]) -> String {
         if pool == "entry" {
             html.push_str("<th>入口地址</th>");
         }
-        html.push_str("<th>备注</th><th>入池状态</th><th>监测状态</th><th>上次检测</th><th class=\"nowrap\">操作</th></tr></thead><tbody>");
+        html.push_str("<th>备注</th><th>接入状态</th><th>监测状态</th><th>上次检测</th><th class=\"nowrap\">操作</th></tr></thead><tbody>");
         for d in rows {
             let entry_cell = if pool == "entry" {
                 format!(
@@ -561,13 +566,16 @@ pub fn domains_body(domains: &[DomainView]) -> String {
                 .map(|r| format!("<span class=\"sub d-block\">{}</span>", esc(r)))
                 .unwrap_or_default();
             html.push_str(&format!(
-                "<tr data-domain=\"{dom}\" data-note=\"{note_attr}\"><td><input type=\"checkbox\" class=\"row-check form-check-input\" value=\"{dom}\" aria-label=\"选择 {dom}\"></td><td><code class=\"cell-name\">{dom}</code></td>{entry}<td>{note}</td><td>{pooled}</td><td>{color}{reason}</td><td class=\"nowrap\">{time}</td>\
-                 <td><div class=\"cell-actions\"><button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"edit-note\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></button><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-domain\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div></td></tr>",
+                "<tr data-domain=\"{dom}\" data-prefix=\"{prefix}\" data-pooled=\"{pooled}\" data-note=\"{note_attr}\"><td><input type=\"checkbox\" class=\"row-check form-check-input\" value=\"{dom}\" aria-label=\"选择 {dom}\"></td><td><code class=\"cell-name\">{dom}</code></td>{entry}<td>{note}</td><td><span class=\"badge {access_class}\" data-access-state>{access_status}</span></td><td>{color}{reason}</td><td class=\"nowrap\">{time}</td>\
+                 <td><div class=\"cell-actions\"><button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"domain-access\" aria-label=\"域名接入 {dom}\">域名接入</button><button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"edit-note\" aria-label=\"编辑备注 {dom}\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></button><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-domain\" aria-label=\"删除 {dom}\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div></td></tr>",
                 dom = esc(&d.root_domain),
+                prefix = esc(d.prefix.as_deref().unwrap_or("")),
                 note_attr = esc(d.note.as_deref().unwrap_or("")),
                 entry = entry_cell,
                 note = esc(d.note.as_deref().unwrap_or("")),
-                pooled = pooled_badge(d.pooled),
+                pooled = d.pooled,
+                access_class = if d.pooled { "bg-green-lt" } else { "bg-secondary-lt" },
+                access_status = if d.pooled { "可用" } else { "待验证" },
                 color = color_badge(d.color.as_deref()),
                 reason = reason,
                 time = time_cell(d.last_checked),
@@ -575,7 +583,44 @@ pub fn domains_body(domains: &[DomainView]) -> String {
         }
         html.push_str("</tbody></table></div></section>");
     }
+    html.push_str(&domain_access_modal(cloudflare, scheme, port));
     html
+}
+
+fn domain_access_modal(cloudflare: bool, scheme: &str, port: Option<u16>) -> String {
+    let methods = if cloudflare {
+        r#"<fieldset class="mb-3"><legend class="form-label">接入方式</legend>
+<label class="form-check"><input type="radio" class="form-check-input" name="access_method" value="manual" checked><span class="form-check-label">手动接入</span></label>
+<label class="form-check"><input type="radio" class="form-check-input" name="access_method" value="cloudflare"><span class="form-check-label">Cloudflare 自动接入</span></label></fieldset>"#
+    } else {
+        ""
+    };
+    let automatic = if cloudflare {
+        r#"<p data-access-auto hidden>使用已配置的插件设置代理解析并确认边缘证书，再验证公网连接和回源。源站需将 HTTP 80 端口反代到跳跳猫，并保留原始 Host。</p>"#
+    } else {
+        ""
+    };
+    let protocol = if scheme == "http" { "HTTP" } else { "HTTPS" };
+    let public_port = port.unwrap_or(if scheme == "http" { 80 } else { 443 });
+    let tls = if scheme == "http" {
+        ""
+    } else {
+        "并配置覆盖该主机名的 HTTPS 证书"
+    };
+    format!(
+        r#"<div class="modal modal-blur fade" id="domain-access-modal" tabindex="-1" aria-labelledby="domain-access-title" aria-hidden="true">
+<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable" role="document">
+<form class="modal-content"><div class="modal-header"><h2 class="modal-title" id="domain-access-title">域名接入</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
+<div class="modal-body"><p class="d-flex flex-wrap align-items-center gap-2"><span data-access-pool></span><code class="text-break" data-access-host></code><span class="badge" data-access-state></span></p>
+{methods}
+<div data-access-manual><ol class="ps-3 mb-0">
+<li class="mb-2"><strong>设置 DNS 解析</strong><div>在 DNS 服务商添加 <code data-access-host></code> 的 A 或 AAAA 记录，指向服务器公网 IP。</div></li>
+<li class="mb-2"><strong>在宝塔或 Nginx 配置反向代理</strong><div>绑定 <code data-access-host></code>，将请求反代到跳跳猫的 HTTP 监听端口（默认 3000）{tls}。Nginx 使用 <code>proxy_set_header Host $host;</code> 保留原始 Host。</div></li>
+<li><strong>验证域名</strong><div>通过公网 {protocol} {public_port} 端口检查解析和回源。<span data-access-wildcard hidden>验证会抽取一个随机子域，请让通配解析、反代和证书覆盖随机子域。</span></div></li>
+</ol></div>{automatic}
+<div class="alert mt-3 mb-0" data-access-feedback role="status" hidden></div></div>
+<div class="modal-footer"><button type="button" class="btn" data-bs-dismiss="modal">关闭</button><button type="submit" class="btn btn-primary">验证域名</button></div></form></div></div>"#
+    )
 }
 
 // ============================================================================
@@ -1318,7 +1363,7 @@ pub fn cloudflare_body(config: &CloudflareConfigView, domains: &[CloudflareDomai
 
     let flow = String::from(
         "<div class=\"alert alert-info\"><svg class=\"icon alert-icon\"><use href=\"#icon-info-circle\"/></svg><div class=\"alert-content\"><strong>接入流程：</strong>写入被代理的 <code>@</code> 和 <code>*</code> 记录，把 SSL 设为灵活（flexible）并读回确认，再确认边缘证书。\
-         DNS、SSL 模式和边缘证书都成功，根域名才会入池。账号里没有这个 Zone 时会自动创建，并在上方状态表显示要切换的 NS；切换 NS 要到域名注册商处手动完成，不能靠接口。NS 生效后再点一次「接入」即可补完。</div></div>",
+         新接入的域名还会验证公网回源。账号里没有这个 Zone 时会自动创建，状态表会列出要切换的 NS。请到域名注册商完成切换，等 NS 生效后再次接入。</div></div>",
     );
 
     html.push_str(&format!(

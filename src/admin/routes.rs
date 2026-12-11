@@ -8,8 +8,8 @@ use tower_sessions::{Expiry, SessionManagerLayer};
 
 use super::handlers::{self, AppState};
 use super::{
-    account, api_docs, api_urls, api_v1, key_api, mcp_http, pages, plugin_api, plugins, stats,
-    stats_api, targets_api, update_api,
+    account, api_docs, api_urls, api_v1, domain_access, key_api, mcp_http, pages, plugin_api,
+    plugins, stats, stats_api, targets_api, update_api,
 };
 
 /// 登录后多久不活动就过期，默认七天
@@ -94,6 +94,10 @@ pub fn create_admin_router(state: AppState) -> Router {
             post(handlers::batch_add_domains),
         )
         .route("/admin/api/domains/:domain", put(handlers::update_domain))
+        .route(
+            "/admin/api/domains/:domain/access",
+            post(domain_access::verify_domain),
+        )
         // URLs
         .route(
             "/admin/api/urls",

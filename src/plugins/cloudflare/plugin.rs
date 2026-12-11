@@ -56,6 +56,10 @@ impl CloudflarePlugin {
         }
     }
 
+    pub fn configured(&self) -> bool {
+        self.config().is_ok()
+    }
+
     /// Ask Cloudflare whether the configured token is valid (GET /user/tokens/verify). Only the
     /// token is needed, not the rest of the configuration.
     pub fn verify_connection(&self) -> Result<(), VerifyError> {

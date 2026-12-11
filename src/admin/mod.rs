@@ -6,6 +6,7 @@ mod api_urls;
 mod api_v1;
 mod auth;
 mod dashboard_templates;
+mod domain_access;
 pub mod handlers;
 mod key_api;
 mod mcp_http;

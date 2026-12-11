@@ -75,6 +75,14 @@ impl Storage {
     /// Add a root domain to a specific pool
     /// Entry prefix is immutable - will not be updated if domain already exists
     pub fn add_domain(&mut self, domain: RootDomainRecord) -> StorageResult<()> {
+        self.insert_domain(domain, "legacy")
+    }
+
+    pub fn register_domain_for_access(&mut self, domain: RootDomainRecord) -> StorageResult<()> {
+        self.insert_domain(domain, "manual")
+    }
+
+    fn insert_domain(&mut self, domain: RootDomainRecord, access_mode: &str) -> StorageResult<()> {
         // Check if domain already exists in any pool
         let existing: Option<String> = self
             .conn
@@ -95,8 +103,8 @@ impl Storage {
 
         // Insert new
         self.conn.execute(
-            "INSERT INTO root_domains (root_domain, pool, prefix, note, color, reason, pooled)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO root_domains (root_domain, pool, prefix, note, color, reason, pooled, access_mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             (
                 &domain.root_domain,
                 domain.pool.to_string(),
@@ -105,9 +113,62 @@ impl Storage {
                 domain.color.as_ref().map(|c| c.to_string()),
                 &domain.reason,
                 domain.pooled,
+                access_mode,
             ),
         )?;
         Ok(())
+    }
+
+    pub fn uses_legacy_access(&self, root: &str) -> StorageResult<bool> {
+        self.conn
+            .query_row(
+                "SELECT access_mode = 'legacy' FROM root_domains WHERE root_domain = ?1",
+                [root],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| StorageError::DomainNotFound(root.to_string()))
+    }
+
+    pub fn pending_legacy_domains(&self) -> StorageResult<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT d.root_domain FROM root_domains d
+             LEFT JOIN cloudflare_metadata c USING (root_domain)
+             WHERE d.pooled = 0 AND d.access_mode = 'legacy'
+               AND c.status IS NOT 'delete_failed'
+             ORDER BY d.pool, d.root_domain",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn begin_domain_access(
+        &mut self,
+        root: &str,
+        mode: &str,
+        attempt: &str,
+    ) -> StorageResult<()> {
+        let changed = self.conn.execute(
+            "UPDATE root_domains SET access_mode = ?2, access_attempt = ?3 WHERE root_domain = ?1",
+            (root, mode, attempt),
+        )?;
+        if changed == 0 {
+            return Err(StorageError::DomainNotFound(root.to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn finish_domain_access(
+        &mut self,
+        root: &str,
+        attempt: &str,
+        available: bool,
+    ) -> StorageResult<bool> {
+        Ok(self.conn.execute(
+            "UPDATE root_domains SET pooled = ?3, access_attempt = NULL
+             WHERE root_domain = ?1 AND access_attempt = ?2",
+            (root, attempt, available),
+        )? == 1)
     }
 
     /// Batch add root domains
@@ -214,10 +275,10 @@ impl Storage {
         Ok(())
     }
 
-    /// Update domain pooled state (called when Cloudflare plugin succeeds)
+    /// 旧接入流程或删除操作更新入池状态时，使并发中的验证结果失效。
     pub fn update_domain_pooled(&mut self, root_domain: &str, pooled: bool) -> StorageResult<()> {
         let rows = self.conn.execute(
-            "UPDATE root_domains SET pooled = ?2 WHERE root_domain = ?1",
+            "UPDATE root_domains SET pooled = ?2, access_attempt = NULL WHERE root_domain = ?1",
             (root_domain, pooled),
         )?;
         if rows == 0 {

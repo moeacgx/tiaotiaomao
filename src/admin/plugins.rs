@@ -406,7 +406,13 @@ pub fn build_cloudflare_domains(
                 pooled: d.pooled,
                 status: meta.map(|m| m.status.clone()),
                 status_label: meta
-                    .map(|m| cf_status_label(&m.status).to_string())
+                    .map(|m| {
+                        if m.status == "success" && !d.pooled {
+                            "插件步骤已完成，待回源验证".to_string()
+                        } else {
+                            cf_status_label(&m.status).to_string()
+                        }
+                    })
                     .unwrap_or_else(|| "还没有接入".to_string()),
                 failed_step: meta.and_then(|m| m.failed_step.as_deref().map(cf_step_label)),
                 last_error: meta.and_then(|m| m.last_error.clone()),
@@ -482,7 +488,7 @@ fn status_code(status: DnsAndCertStatus) -> &'static str {
     }
 }
 
-fn add_result(outcome: crate::core::CloudflareAddOutcome) -> CloudflareAddResult {
+pub(super) fn add_result(outcome: crate::core::CloudflareAddOutcome) -> CloudflareAddResult {
     let code = status_code(outcome.status);
     let step = outcome.failed_step.map(|s| cf_step_label(s.label()));
     let message = if outcome.pooled {
@@ -533,32 +539,48 @@ pub async fn cloudflare_add(
             "请先选择要接入 Cloudflare 的域名".to_string(),
         ));
     }
-    let domains = req.domains;
-    // the plugin makes blocking HTTP calls and can take a while; it is the one the core's plugin
-    // host holds, the same instance the timer of `runtime.rs` uses
-    let results = state
-        .with_core(move |core| {
-            Ok(domains
-                .iter()
-                .map(|d| {
-                    let d = d.trim();
-                    match core.storage().get_domain(d) {
-                        Err(e) => CloudflareAddResult {
-                            root_domain: d.to_string(),
-                            pooled: false,
-                            status: "config_error".to_string(),
-                            status_label: cf_status_label("config_error").to_string(),
-                            failed_step: None,
-                            message: storage_error_message(&e),
-                            detail: None,
-                            ns_records: Vec::new(),
-                        },
-                        Ok(_) => add_result(core.add_cloudflare_domain(d)),
-                    }
-                })
-                .collect::<Vec<_>>())
-        })
-        .await?;
+    let mut results = Vec::with_capacity(req.domains.len());
+    for domain in req.domains {
+        let domain = domain.trim().to_string();
+        let root = domain.clone();
+        let legacy = state
+            .with_core(move |core| {
+                if !core.plugin_enabled(crate::runtime::PLUGIN_CLOUDFLARE) {
+                    return Err(AdminError::InvalidInput("Cloudflare 插件已停用。".into()));
+                }
+                if core.storage().uses_legacy_access(&root)? {
+                    Ok(Some(add_result(core.add_cloudflare_domain(&root))))
+                } else {
+                    Ok(None)
+                }
+            })
+            .await;
+        let result = match legacy {
+            Ok(Some(result)) => Ok(result),
+            Ok(None) => super::domain_access::run_access(
+                &state,
+                domain.clone(),
+                super::domain_access::Method::Cloudflare,
+            )
+            .await
+            .map(|result| result.cloudflare.expect("Cloudflare 接入应带有插件结果")),
+            Err(error) => Err(error),
+        };
+        results.push(result.unwrap_or_else(|error| CloudflareAddResult {
+            root_domain: domain,
+            pooled: false,
+            status: "config_error".to_string(),
+            status_label: cf_status_label("config_error").to_string(),
+            failed_step: None,
+            message: match error {
+                AdminError::Storage(ref error) => storage_error_message(error),
+                AdminError::InvalidInput(message) | AdminError::Conflict(message) => message,
+                _ => "接入未能完成，请稍后重试。".to_string(),
+            },
+            detail: None,
+            ns_records: Vec::new(),
+        }));
+    }
     Ok(Json(results))
 }
 

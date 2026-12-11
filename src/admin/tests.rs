@@ -43,6 +43,7 @@ mod account_tests;
 mod api_docs_tests;
 mod api_tests;
 mod cloudflare_origin_ip_tests;
+mod domain_access_tests;
 mod mcp_tests;
 mod update_tests;
 
@@ -197,7 +198,7 @@ impl App {
             PluginHost::with_plugins(MonitorPlugin::with_vendor(Box::new(vendor)), plugin),
         )));
         let sessions = SqliteSessionStore::in_memory().unwrap();
-        let state = AppState::new(
+        let mut state = AppState::new(
             core.clone(),
             AdminAuth::new(Some(credentials)),
             Arc::new(public),
@@ -205,6 +206,7 @@ impl App {
         )
         .without_boce_key_check()
         .with_updater(updater);
+        state.domain_probe = state.domain_probe.with_fake(Arc::new(|_, _, _| Ok(())));
         App {
             update_exe,
             update_dir,
@@ -788,7 +790,7 @@ async fn domains_page_lists_each_pool_with_its_state() {
         "entry.com",
         "go.entry.com",
         "fine.com",
-        "未入池",
+        "待验证",
         "未检测",
         "批量粘贴添加",
         "删除选中",
@@ -1347,9 +1349,9 @@ async fn domain_page_shows_pooled_state_and_what_unpooled_needs() {
             .unwrap();
     }
     let page = app.get("/admin/domains").await.text;
-    assert!(page.contains("已入池"));
-    assert!(page.contains("未入池"));
-    assert!(page.contains("需要 Cloudflare 接入成功"));
+    assert!(page.contains("可用"));
+    assert!(page.contains("待验证"));
+    assert!(page.contains("域名接入"));
 }
 
 #[tokio::test]

@@ -72,7 +72,7 @@ pub fn cloudflare_status(get: impl Fn(&str) -> Option<String>) -> PluginStatus {
         .collect();
     if !missing.is_empty() {
         return PluginStatus::Disabled(format!(
-            "缺少配置 {}（后台设置或环境变量），新添加的根域名不会入池，也就不会被抽到",
+            "缺少配置 {}（后台设置或环境变量），Cloudflare 自动接入暂停",
             missing.join("、")
         ));
     }
@@ -104,7 +104,7 @@ pub struct MonitorSummary {
 }
 
 /// Probe every pooled root domain in the three pools once and report colour and reason to the
-/// core. Domains that are not pooled have no DNS yet, so probing them would cost money and only
+/// core. Domains that are not pooled are pending access, so probing them would cost money and only
 /// produce a misleading red. A failed probe keeps the previous colour.
 ///
 /// The core is locked per domain, not for the whole round, so other work can run in between.
@@ -166,30 +166,29 @@ fn status_zh(status: DnsAndCertStatus) -> &'static str {
     }
 }
 
-/// Run the Cloudflare add flow for every root domain that is in a pool but not pooled yet.
-/// Domains whose last delete failed are left alone: they left the pool on purpose and only wait
-/// for a delete retry.
+/// 重试尚未入池的旧流程记录，等待重试删除的记录跳过。
 pub fn cloudflare_pass(core: &Mutex<Core>) -> CloudflareSummary {
-    let pending: Vec<String> = {
-        let core = lock(core);
-        let storage = core.storage();
-        POOLS
-            .iter()
-            .flat_map(|pool| storage.list_domains_by_pool(*pool).unwrap_or_default())
-            .filter(|record| !record.pooled)
-            .filter(|record| {
-                !matches!(
-                    storage.get_cloudflare_metadata(&record.root_domain),
-                    Ok(Some(meta)) if meta.status == "delete_failed"
-                )
-            })
-            .map(|record| record.root_domain)
-            .collect()
-    };
+    let pending = lock(core)
+        .storage()
+        .pending_legacy_domains()
+        .unwrap_or_else(|error| {
+            tracing::warn!("无法读取 Cloudflare 待同步域名：{error}");
+            Vec::new()
+        });
 
     let mut summary = CloudflareSummary::default();
     for domain in pending {
-        let outcome = lock(core).add_cloudflare_domain(&domain);
+        let outcome = {
+            let mut core = lock(core);
+            let storage = core.storage();
+            if !matches!(storage.uses_legacy_access(&domain), Ok(true))
+                || !matches!(storage.get_domain(&domain), Ok(record) if !record.pooled)
+                || !matches!(storage.get_cloudflare_metadata(&domain), Ok(meta) if meta.as_ref().is_none_or(|meta| meta.status != "delete_failed"))
+            {
+                continue;
+            }
+            core.add_cloudflare_domain(&domain)
+        };
         if outcome.pooled {
             tracing::info!(
                 "Cloudflare：{} 已完成 DNS、SSL 模式和边缘证书，入池",

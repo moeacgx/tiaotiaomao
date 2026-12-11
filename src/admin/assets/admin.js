@@ -612,6 +612,98 @@
 
   // ---------- 域名池页 ----------
   function initDomains() {
+    var dialog = $('#domain-access-modal');
+    var Modal = modalClass();
+    var access = dialog && Modal ? new Modal(dialog) : null;
+    var active;
+    var reloadAfterClose = false;
+    var pendingRequest = false;
+    if (access) {
+      var accessForm = $('form', dialog);
+      var method = accessForm.elements.access_method;
+      var submit = $('button[type=submit]', dialog);
+      var close = $('.btn-close', dialog);
+      var feedback = $('[data-access-feedback]', dialog);
+
+      function showFeedback(message, tone) {
+        feedback.hidden = !message;
+        feedback.className = 'alert alert-' + tone + ' mt-3 mb-0 text-break';
+        feedback.textContent = message;
+      }
+      function updateMethod() {
+        var automatic = method && method.value === 'cloudflare';
+        $('[data-access-manual]', dialog).hidden = automatic;
+        if (method) { $('[data-access-auto]', dialog).hidden = !automatic; }
+        submit.textContent = automatic ? '自动接入并验证' : '验证域名';
+        showFeedback('', 'info');
+      }
+      function setAccessState(badge, pooled) {
+        badge.className = 'badge ' + (pooled ? 'bg-green-lt' : 'bg-secondary-lt');
+        badge.textContent = pooled ? '可用' : '待验证';
+      }
+      function openAccess(domain, pool, prefix, pooled, trigger, row) {
+        active = { domain: domain, trigger: trigger, row: row };
+        var entry = pool === 'entry';
+        var host = (entry ? prefix : '*') + '.' + domain;
+        $$('[data-access-host]', dialog).forEach(function (item) { item.textContent = host; });
+        $('[data-access-pool]', dialog).textContent = { entry: '入口域名', transit: '中转域名', exit: '出口域名' }[pool];
+        $('[data-access-wildcard]', dialog).hidden = entry;
+        setAccessState($('[data-access-state]', dialog), pooled);
+        accessForm.reset();
+        updateMethod();
+        access.show(trigger);
+      }
+
+      document.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-action="domain-access"]');
+        if (!button) { return; }
+        var row = button.closest('tr');
+        openAccess(row.dataset.domain, row.closest('[data-pool]').dataset.pool, row.dataset.prefix, row.dataset.pooled === 'true', button, row);
+      });
+      dialog.addEventListener('shown.bs.modal', function () { close.focus(); });
+      dialog.addEventListener('hide.bs.modal', function (event) {
+        if (pendingRequest) { event.preventDefault(); }
+      });
+      dialog.addEventListener('hidden.bs.modal', function () {
+        if (reloadAfterClose) { location.reload(); return; }
+        if (active && active.trigger) { active.trigger.focus(); }
+      });
+      accessForm.addEventListener('change', updateMethod);
+      accessForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (!active || pendingRequest) { return; }
+        var chosen = method ? method.value : 'manual';
+        pendingRequest = true;
+        busy(submit, true);
+        var controls = $$('input, button[data-bs-dismiss]', dialog);
+        controls.forEach(function (control) { control.disabled = true; });
+        showFeedback(chosen === 'cloudflare' ? '正在配置解析和证书，随后验证公网回源…' : '正在验证解析、公网连接和回源…', 'info');
+        api('POST', '/admin/api/domains/' + encodeURIComponent(active.domain) + '/access', { method: chosen })
+          .then(function (result) {
+            var message = result.message;
+            if (result.cloudflare && result.cloudflare.ns_records.length) {
+              message += '。请在域名注册商设置 NS 为 ' + result.cloudflare.ns_records.join('、') + '。';
+            }
+            showFeedback(message, result.pooled ? 'success' : 'warning');
+            setAccessState($('[data-access-state]', dialog), result.pooled);
+            var row = active.row;
+            if (row) {
+              var count = $('[data-access-count]', row.closest('[data-pool]'));
+              count.textContent = Number(count.textContent) + Number(result.pooled) - Number(row.dataset.pooled === 'true');
+              setAccessState($('[data-access-state]', row), result.pooled);
+              row.dataset.pooled = String(result.pooled);
+            }
+          }, function (error) {
+            showFeedback(error.message, 'danger');
+          }).finally(function () {
+            pendingRequest = false;
+            controls.forEach(function (control) { control.disabled = false; });
+            busy(submit, false);
+            submit.focus();
+          });
+      });
+    }
+
     function toggleEntryFields(select) {
       var form = select.closest('form');
       $$('[data-entry-only]', form).forEach(function (f) { f.style.display = select.value === 'entry' ? '' : 'none'; });
@@ -627,6 +719,10 @@
     if (form) {
       form.addEventListener('submit', function (e) {
         e.preventDefault();
+        var button = $('button[type=submit]', form);
+        if (button.disabled) { return; }
+        var errorBox = $('[data-domain-add-error]', form);
+        errorBox.hidden = true;
         clearErrors(form);
         var pool = form.elements.pool.value;
         var root = form.elements.root_domain.value.trim();
@@ -638,14 +734,21 @@
           else if (!/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/.test(prefix)) { setError(form.elements.prefix, '前缀只能用字母、数字和连字符'); }
         }
         if ($('.form-group .is-invalid', form)) { firstInvalid(form); return; }
-        var button = $('button[type=submit]', form);
         busy(button, true);
         api('POST', '/admin/api/domains', {
           root_domain: root, pool: pool, prefix: pool === 'entry' ? prefix : null, note: form.elements.note.value.trim() || null
-        }).then(function () {
-          flash('已添加 ' + root.toLowerCase() + '，当前是未入池状态');
-          location.reload();
-        }, function (err) { busy(button, false); fail(err); });
+        }).then(function (result) {
+          if (access) {
+            reloadAfterClose = true;
+            openAccess(result.root_domain, pool, prefix.toLowerCase(), false, button, null);
+          } else {
+            location.reload();
+          }
+        }, function (err) {
+          busy(button, false);
+          errorBox.textContent = err.message;
+          errorBox.hidden = false;
+        });
       });
     }
 
@@ -670,7 +773,7 @@
         api('POST', '/admin/api/domains/batch', { domains: domains }).then(function (res) {
           busy(button, false);
           if (res.failed === 0) {
-            flash('已添加 ' + res.added + ' 个域名，当前都是未入池状态');
+            flash('已添加 ' + res.added + ' 个域名，可以逐条配置接入。');
             location.reload();
             return;
           }
@@ -1029,7 +1132,7 @@
       var button = $('button[type=submit]', form);
       busy(button, true);
       api(id ? 'PUT' : 'POST', id ? '/admin/api/urls/' + id : '/admin/api/urls', body).then(function (res) {
-        flash((id ? '已保存修改' : '已创建短链') + '，访问地址：' + res.short_url + (res.entry_pooled ? '' : '（入口域名还没入池，要 Cloudflare 接入成功后才打得开）'));
+        flash((id ? '已保存修改' : '已创建短链') + '，访问地址：' + res.short_url + (res.entry_pooled ? '' : '（请先在域名池完成入口域名的接入验证）'));
         location.href = '/admin/urls';
       }, function (err) { busy(button, false); fail(err); });
     });
@@ -1146,7 +1249,7 @@
       icon: '#icon-cloud',
       subject: list.length === 1 ? list[0] : '已选 ' + list.length + ' 个域名',
       items: list.length === 1 ? null : list,
-      message: '将写入 @ 和 * 解析记录，把 SSL 设为灵活模式并确认边缘证书。这可能需要几十秒，开始后请不要关闭页面。',
+      message: '将写入 @ 和 * 解析记录，把 SSL 设为灵活模式并确认边缘证书。新接入的域名还会验证公网回源。',
       confirmText: '开始接入'
     }).then(function (yes) {
       if (yes) { runCloudflareAdd(list, button); }
