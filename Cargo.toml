@@ -1,6 +1,6 @@
 [package]
 name = "tiaotiaomao"
-version = "1.3.0"
+version = "1.3.1"
 edition = "2021"
 # 入口只来自下面的 [[bin]]，不再按 src/main.rs 自动推断
 autobins = false
