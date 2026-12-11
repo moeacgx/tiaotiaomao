@@ -31,3 +31,6 @@ jobs:
 
     - name: Run tests
       run: cargo test --verbose
+
+    - name: Run admin script tests
+      run: node --test src/admin/tests/*.test.cjs

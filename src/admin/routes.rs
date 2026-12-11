@@ -72,8 +72,14 @@ pub fn create_admin_router(state: AppState) -> Router {
         .route("/admin/monitor", get(pages::monitor))
         .route("/admin/cloudflare", get(pages::cloudflare))
         .route("/admin/account", get(account::page))
-        .route("/admin/api/account/username", put(account::change_username))
-        .route("/admin/api/account/password", put(account::change_password))
+        .route(
+            "/admin/api/account/username",
+            put(account::change_username).post(account::reject_form),
+        )
+        .route(
+            "/admin/api/account/password",
+            put(account::change_password).post(account::reject_form),
+        )
         .route("/admin/api", get(pages::api_docs_page))
         .route("/admin/integrations", get(pages::integrations))
         // Domain pools

@@ -1,5 +1,5 @@
 use axum::extract::State;
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -12,20 +12,43 @@ use super::session_store::SESSION_VERSION_KEY;
 use super::{pages, templates, AdminError};
 
 pub(super) async fn page(State(state): State<AppState>, session: Session) -> Response {
+    render(state, session, false).await
+}
+
+/// 旧页面的脚本未接管时，浏览器会提交表单 POST。只反馈错误，不读取表单或写入凭据。
+pub(super) async fn reject_form(State(state): State<AppState>, session: Session) -> Response {
+    render(state, session, true).await
+}
+
+async fn render(state: AppState, session: Session, rejected: bool) -> Response {
     let Some(username) = pages::current_user(&session).await else {
         return Redirect::to("/admin/login").into_response();
     };
-    (
+    let body = if rejected {
+        r#"<div class="alert alert-warning" role="alert">账号修改未保存。请返回设置页，等保存按钮可用后重试。</div>
+<a class="btn btn-primary" href="/admin/account">返回账号设置</a>"#
+            .to_string()
+    } else {
+        templates::account_body(&username)
+    };
+    let mut response = (
         [(header::CACHE_CONTROL, "no-store")],
         Html(templates::layout(
             "账号设置",
             "account",
             &username,
-            &templates::account_body(&username),
+            &body,
             state.update.enabled,
         )),
     )
-        .into_response()
+        .into_response();
+    if rejected {
+        *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+        response
+            .headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("PUT"));
+    }
+    response
 }
 
 #[derive(Deserialize)]

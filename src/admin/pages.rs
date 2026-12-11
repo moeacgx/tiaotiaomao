@@ -143,13 +143,15 @@ pub async fn login_page(
     session: Session,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if is_authenticated(&session).await {
-        return Redirect::to("/admin/dashboard").into_response();
-    }
-    let account_updated = query
-        .get("account_updated")
-        .is_some_and(|value| value == "1");
-    Html(templates::login_page(None, account_updated)).into_response()
+    let response = if is_authenticated(&session).await {
+        Redirect::to("/admin/dashboard").into_response()
+    } else {
+        let account_updated = query
+            .get("account_updated")
+            .is_some_and(|value| value == "1");
+        Html(templates::login_page(None, account_updated)).into_response()
+    };
+    ([(header::CACHE_CONTROL, "no-store")], response).into_response()
 }
 
 #[derive(Debug, Deserialize)]

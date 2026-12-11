@@ -65,12 +65,15 @@
         if (!res.ok) {
           var error = new Error((data && data.error) || ('请求失败（状态码 ' + res.status + '）'));
           if (data && data.field) { error.field = data.field; }
+          if (res.status >= 500 && !(data && data.error)) { error.uncertain = true; }
           throw error;
         }
         return data;
       });
     }, function () {
-      throw new Error('无法连接服务器，请检查网络后重试');
+      var error = new Error('无法连接服务器，请检查网络后重试');
+      error.uncertain = true;
+      throw error;
     });
   }
 
@@ -271,6 +274,9 @@
   }
 
   function initAccount() {
+    var unavailable = $('[data-account-unavailable]');
+    if (typeof fetch !== 'function') { return; }
+    var uncertain = '未能确认账号是否保存。请先到登录页核对账号，再决定是否重试。';
     $$('[data-account-form]').forEach(function (form) {
       var errorBox = $('[data-account-error]', form);
       var button = $('button[type="submit"]', form);
@@ -319,7 +325,8 @@
         if ($('.is-invalid', form)) { firstInvalid(form); return; }
 
         busy(button, true);
-        api('PUT', form.getAttribute('action'), data).then(function () {
+        api('PUT', form.getAttribute('action'), data).then(function (result) {
+          if (!result || result.ok !== true) { throw new Error(uncertain); }
           location.replace('/admin/login?account_updated=1');
         }).catch(function (error) {
           var field = fields.namedItem(error.field || '');
@@ -327,14 +334,16 @@
             accountError(field, error.message);
             field.focus();
           } else {
-            errorBox.textContent = error.message;
+            errorBox.textContent = error.uncertain ? uncertain : error.message;
             errorBox.hidden = false;
             errorBox.focus();
           }
           busy(button, false);
         });
       });
+      button.disabled = false;
     });
+    if (unavailable) { unavailable.hidden = true; }
   }
 
   // ---------- 时间 ----------
