@@ -2,6 +2,9 @@
 //! the database or the request goes through `esc` before it reaches the page.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use sha2::{Digest, Sha256};
 
 use crate::admin::handlers::{CategoryView, DomainView, UrlView};
 use crate::admin::plugins::{CloudflareConfigView, CloudflareDomainView, MonitorJob};
@@ -15,6 +18,7 @@ pub const TABLER_ICONS_SPRITE: &str = include_str!("assets/vendor/tabler/tabler-
 // Custom admin assets
 pub const ADMIN_CSS: &str = include_str!("assets/admin.css");
 pub const ADMIN_JS: &str = include_str!("assets/admin.js");
+static ADMIN_JS_HASH: OnceLock<String> = OnceLock::new();
 
 // Chart.js 4.4.7 (UMD build, MIT), only loaded by the dashboard page
 pub const CHART_JS: &str = include_str!("assets/vendor/chartjs/chart.umd.js");
@@ -154,7 +158,7 @@ pub fn layout_with_actions(
 </div>
 <div id="toasts" aria-live="polite" aria-atomic="true"></div>
 <script src="/admin/static/tabler.js"></script>
-<script src="/admin/static/admin.js"></script>
+<script src="/admin/static/admin.js?v={script_hash}"></script>
 </body>
 </html>"##,
         title = esc(title),
@@ -166,6 +170,7 @@ pub fn layout_with_actions(
         version = crate::update::CURRENT_VERSION,
         update_button = update_button,
         icons_sprite = TABLER_ICONS_SPRITE,
+        script_hash = ADMIN_JS_HASH.get_or_init(|| format!("{:x}", Sha256::digest(ADMIN_JS))),
     )
 }
 
@@ -228,6 +233,7 @@ pub fn login_page(error: Option<&str>, account_updated: bool) -> String {
 pub(super) fn account_body(username: &str) -> String {
     format!(
         r##"<p class="text-secondary mb-3">保存任一修改后，所有设备都需重新登录。</p>
+<div class="alert alert-warning" data-account-unavailable role="status">保存功能正在加载。如果按钮持续不可用，请启用 JavaScript 后刷新页面。</div>
 <div class="row g-3">
   <div class="col-12 col-lg-6">
     <form class="card" action="/admin/api/account/username" method="post" data-account-form novalidate>
@@ -241,7 +247,7 @@ pub(super) fn account_body(username: &str) -> String {
         {name_current}
         <div class="alert alert-danger mt-3 mb-0" data-account-error role="alert" tabindex="-1" hidden></div>
       </div>
-      <div class="card-footer"><button type="submit" class="btn btn-primary">保存用户名</button></div>
+      <div class="card-footer"><button type="submit" class="btn btn-primary" disabled>保存用户名</button></div>
     </form>
   </div>
   <div class="col-12 col-lg-6">
@@ -254,7 +260,7 @@ pub(super) fn account_body(username: &str) -> String {
         {pass_confirm}
         <div class="alert alert-danger mt-3 mb-0" data-account-error role="alert" tabindex="-1" hidden></div>
       </div>
-      <div class="card-footer"><button type="submit" class="btn btn-primary">保存密码</button></div>
+      <div class="card-footer"><button type="submit" class="btn btn-primary" disabled>保存密码</button></div>
     </form>
   </div>
 </div>"##,

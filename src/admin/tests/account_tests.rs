@@ -73,6 +73,28 @@ async fn account_page_has_two_forms_and_is_linked_from_the_sidebar() {
         2
     );
     assert!(page.text.contains("name=\"confirm_password\""));
+    assert_eq!(
+        page.text
+            .matches("type=\"submit\" class=\"btn btn-primary\" disabled")
+            .count(),
+        2
+    );
+    assert!(page.text.contains("data-account-unavailable"));
+    let script = page
+        .text
+        .split_once("<script src=\"/admin/static/admin.js?v=")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let asset = app.get(&format!("/admin/static/admin.js?v={script}")).await;
+    assert_eq!(asset.status, StatusCode::OK);
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        script,
+        format!("{:x}", Sha256::digest(asset.text.as_bytes()))
+    );
 }
 
 #[tokio::test]
@@ -125,6 +147,16 @@ async fn account_write_requires_a_session_and_a_non_simple_json_request() {
         .unwrap();
     let form = app.router.clone().oneshot(request).await.unwrap();
     assert_eq!(form.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(form.headers()[header::ALLOW], "PUT");
+    assert_eq!(form.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(form.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    let body = form.into_body().collect().await.unwrap().to_bytes();
+    let html = std::str::from_utf8(&body).unwrap();
+    assert!(html.contains("未保存") && html.contains("href=\"/admin/account\""));
+    assert!(!html.contains(ORIGINAL_PASSWORD));
 
     let plain = app
         .send(
@@ -163,6 +195,7 @@ async fn account_write_requires_a_session_and_a_non_simple_json_request() {
         .await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     assert_eq!(app.get("/admin/account").await.status, StatusCode::OK);
+    assert!(app.sessions.account().await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -188,11 +221,33 @@ async fn each_credential_change_rejects_both_old_devices_and_old_login() {
         })
         .await;
         let second = app.fresh_login().await;
-        let saved = app.put(path, change).await;
-        assert_eq!(saved.status, StatusCode::OK);
+        // 浏览器从 HTTPS 页面提交，Nginx 向应用转发的是 HTTP 请求。
+        let request = Request::builder()
+            .method(Method::PUT)
+            .uri(path)
+            .header(header::HOST, "admin.example")
+            .header(header::ORIGIN, "https://admin.example")
+            .header("sec-fetch-site", "same-origin")
+            .header("x-forwarded-proto", "http")
+            .header(header::COOKIE, &app.cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(change.to_string()))
+            .unwrap();
+        let saved = app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(saved.status(), StatusCode::OK);
+        let removed_cookie = saved.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(removed_cookie.contains("Max-Age=0"));
+        assert!(removed_cookie.contains("Path=/admin"));
+        let body = saved.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"ok": true})
+        );
         let signed_out = app.get("/admin/login?account_updated=1").await;
         assert_eq!(signed_out.status, StatusCode::OK);
+        assert_eq!(signed_out.headers[header::CACHE_CONTROL], "no-store");
         assert!(signed_out.text.contains("账号设置已保存，请重新登录"));
+        assert!(signed_out.text.contains("action=\"/admin/login\""));
         assert_logged_out(&app).await;
         app.cookie = second;
         assert_logged_out(&app).await;
@@ -279,7 +334,7 @@ async fn account_migrates_an_old_database_and_persists_credentials_and_new_sessi
     let old_id = old_device.split_once('=').unwrap().1.parse::<Id>().unwrap();
     let stale = app.sessions.load(&old_id).await.unwrap().unwrap();
     assert_eq!(
-        app.put(PASSWORD, password_change(ORIGINAL_PASSWORD, NEW_PASSWORD))
+        app.put(USERNAME, username_change(ORIGINAL_PASSWORD))
             .await
             .status,
         StatusCode::OK
@@ -306,15 +361,18 @@ async fn account_migrates_an_old_database_and_persists_credentials_and_new_sessi
             })
             .unwrap();
         assert_eq!(name, "旧分类");
-        let hash: String = db
-            .query_row("SELECT password_hash FROM admin_account", [], |row| {
-                row.get(0)
-            })
+        let (username, hash): (String, String) = db
+            .query_row(
+                "SELECT username, password_hash FROM admin_account",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .unwrap();
+        assert_eq!(username, NEW_USER);
         assert!(hash.starts_with("$argon2id$"));
-        assert!(!hash.contains(NEW_PASSWORD));
+        assert!(!hash.contains(ORIGINAL_PASSWORD));
     }
-    let active = login(&app, ORIGINAL_USER, NEW_PASSWORD).await;
+    let active = login(&app, NEW_USER, ORIGINAL_PASSWORD).await;
     assert_eq!(active.status, StatusCode::SEE_OTHER);
     app.cookie = cookie(&active);
 
@@ -327,7 +385,7 @@ async fn account_migrates_an_old_database_and_persists_credentials_and_new_sessi
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        login(&app, ORIGINAL_USER, NEW_PASSWORD).await.status,
+        login(&app, NEW_USER, ORIGINAL_PASSWORD).await.status,
         StatusCode::SEE_OTHER
     );
 }
