@@ -53,7 +53,7 @@ mcp 的选项：
 服务启动时不会联网检查更新。只有运行 update、后台每天自动检查一次、或在后台点「检查更新」时才访问 GitHub。
 ";
 
-/// 版本输出示例 `tiaotiaomao 1.3.1`。
+/// 版本输出示例 `tiaotiaomao 1.4.0`。
 pub fn version_line() -> String {
     format!("tiaotiaomao {}", CURRENT_VERSION)
 }

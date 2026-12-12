@@ -67,7 +67,7 @@ async fn every_page_shows_the_version_and_the_check_button() {
             "{uri}: the entry must not be in the sidebar"
         );
     }
-    assert_eq!(version, "v1.3.1");
+    assert_eq!(version, "v1.4.0");
 }
 
 #[tokio::test]
@@ -91,17 +91,17 @@ async fn check_reports_a_newer_release() {
     let reply = app.get("/admin/api/update/check").await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
     let body = reply.json();
-    assert_eq!(body["current"], "1.3.1");
-    assert_eq!(body["latest"], "1.3.2");
+    assert_eq!(body["current"], "1.4.0");
+    assert_eq!(body["latest"], "1.4.1");
     assert_eq!(body["has_update"], true);
     assert_eq!(body["can_apply"], true);
     assert_eq!(
         body["release_url"],
-        "https://github.com/moeacgx/tiaotiaomao/releases/tag/v1.3.2"
+        "https://github.com/moeacgx/tiaotiaomao/releases/tag/v1.4.1"
     );
     assert_eq!(body["published_at"], "2026-12-01T08:00:00Z");
     assert!(body["notes"].as_str().unwrap().contains("新功能一"));
-    assert_eq!(body["message"], "发现新版本 v1.3.2");
+    assert_eq!(body["message"], "发现新版本 v1.4.1");
     // checking downloads nothing and changes nothing
     assert!(app.update_source.downloads.lock().unwrap().is_empty());
     assert_eq!(std::fs::read(&app.update_exe).unwrap(), b"OLD PROGRAM");
@@ -109,7 +109,7 @@ async fn check_reports_a_newer_release() {
 
 #[tokio::test]
 async fn check_says_up_to_date_for_same_or_older_release() {
-    for (name, tag) in [("update-same", "v1.3.1"), ("update-older", "v0.9.0")] {
+    for (name, tag) in [("update-same", "v1.4.0"), ("update-older", "v0.9.0")] {
         let app = App::build_with(name, Default::default(), |source, _| {
             source.tag = tag.to_string();
         });
@@ -117,7 +117,7 @@ async fn check_says_up_to_date_for_same_or_older_release() {
         app.login().await;
         let body = app.get("/admin/api/update/check").await.json();
         assert_eq!(body["has_update"], false, "{tag}");
-        assert_eq!(body["message"], "已是最新版本 v1.3.1", "{tag}");
+        assert_eq!(body["message"], "已是最新版本 v1.4.0", "{tag}");
     }
 }
 
@@ -154,7 +154,7 @@ async fn apply_replaces_the_program_and_keeps_the_old_one() {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
     let body = reply.json();
     assert_eq!(body["ok"], true);
-    assert_eq!(body["version"], "1.3.2");
+    assert_eq!(body["version"], "1.4.1");
     // the test updater does not restart the process
     assert_eq!(body["restarting"], false);
     assert_eq!(std::fs::read(&app.update_exe).unwrap(), FAKE_ELF);
@@ -204,7 +204,7 @@ async fn apply_without_the_checksum_entry_is_refused() {
 #[tokio::test]
 async fn apply_when_already_latest_does_nothing() {
     let mut app = App::build_with("update-apply-latest", Default::default(), |source, _| {
-        source.tag = "v1.3.1".to_string();
+        source.tag = "v1.4.0".to_string();
     });
     app.login().await;
     let reply = app.post("/admin/api/update/apply", json!({})).await;
@@ -239,7 +239,7 @@ async fn disabled_update_hides_the_entry_and_refuses_the_calls() {
     let page = app.get("/admin/dashboard").await.text;
     assert!(!page.contains("data-action=\"check-update\""));
     // the version itself is still shown
-    assert!(page.contains("v1.3.1"));
+    assert!(page.contains("v1.4.0"));
     let reply = app.get("/admin/api/update/check").await;
     assert_chinese_error(&reply, StatusCode::FORBIDDEN, "TIAOTIAOMAO_UPDATE_DISABLE");
     let reply = app.post("/admin/api/update/apply", json!({})).await;
@@ -256,7 +256,7 @@ async fn windows_is_told_to_download_by_hand_but_can_still_check() {
     app.login().await;
     // looking for a new version works on every platform
     let body = app.get("/admin/api/update/check").await.json();
-    assert_eq!(body["latest"], "1.3.2");
+    assert_eq!(body["latest"], "1.4.1");
     assert_eq!(body["has_update"], true);
     assert_eq!(body["can_apply"], false);
     assert_eq!(
