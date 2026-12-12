@@ -156,10 +156,10 @@ impl App {
             "tiaotiaomao"
         });
         std::fs::write(&update_exe, b"OLD PROGRAM").unwrap();
-        let mut fake = FakeSource::new("v1.3.2");
+        let mut fake = FakeSource::new("v1.4.1");
         let asset = crate::update::ASSET_LINUX;
         let mut updater =
-            Updater::for_test(Arc::new(FakeSource::new("v1.3.2")), &update_exe, asset);
+            Updater::for_test(Arc::new(FakeSource::new("v1.4.1")), &update_exe, asset);
         tweak(&mut fake, &mut updater);
         let update_source = Arc::new(fake);
         updater.source = update_source.clone();

@@ -8,13 +8,13 @@
 
 ## 版本和命令行
 
-当前版本 1.3.1。程序里的版本号从 `Cargo.toml` 的 `version` 读取。
+当前版本 1.4.0。程序里的版本号从 `Cargo.toml` 的 `version` 读取。
 
 ```text
 tiaotiaomao                    启动服务（默认）
 tiaotiaomao update [选项]      从 GitHub Releases 检查并更新到最新版本
 tiaotiaomao mcp [选项]         启动 MCP 服务（stdio），让 AI 助手通过 /api/v1 管理网址
-tiaotiaomao --version          打印 tiaotiaomao 1.3.1（也可用 -V 或 version）
+tiaotiaomao --version          打印 tiaotiaomao 1.4.0（也可用 -V 或 version）
 tiaotiaomao --help             中文帮助（也可用 -h 或 help）
 
 multihop ...                   旧名，与上面完全一样；启动时提示已更名
@@ -62,7 +62,7 @@ Cookie 的名字不变，标记 HttpOnly、SameSite=Lax，路径 `/admin`；Secu
 
 **方式二：用内置更新（Linux）。** 两个入口，做的是同一件事：访问 GitHub Releases 的最新版本，下载安装包和 `SHA256SUMS`，校验 SHA-256，通过才替换程序。校验不通过、下载失败、替换失败都会中止，原来的程序不受影响。
 
-- 后台：页头右上角版本号旁的「检查更新」。已是最新版本会提示「已是最新版本 v1.3.1」；有新版本会弹出页内确认框，写明当前版本、新版本、发布时间和更新说明摘要，点「立即更新」，程序下载、校验、替换后自己重启，页面会提示「正在重启，几秒后自动刷新」并在服务恢复后自动刷新；点「稍后」就关掉。
+- 后台：页头右上角版本号旁的「检查更新」。已是最新版本会提示「已是最新版本 v1.4.0」；有新版本会弹出页内确认框，写明当前版本、新版本、发布时间和更新说明摘要，点「立即更新」，程序下载、校验、替换后自己重启，页面会提示「正在重启，几秒后自动刷新」并在服务恢复后自动刷新；点「稍后」就关掉。
   后台还会自动检查：每次打开后台页面时看一下上次检查的时间（浏览器 localStorage 的 `tiaotiaomao:last-update-check`，旧键 `multihop:last-update-check` 仍会读），满 24 小时才查一次，不轮询；有新版本才弹出上面的确认框，没有新版本、没有 Release 或出错都不打扰。手动点「检查更新」不受这个限制，任何时候都真的去查，查完刷新时间。
 - 命令行：
 
