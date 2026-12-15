@@ -254,8 +254,8 @@ const P_TARGETS: Param = Param {
     location: "body",
     kind: "array",
     required: false,
-    description: "目标网址列表，数组顺序就是尝试顺序。每一项是 {id, link, weight, enabled}：id 只在修改已有目标时带，weight 默认 100，enabled 默认 true。不传时沿用原来的目标",
-    example: "[{\"link\":\"https://a.example.com\",\"weight\":100,\"enabled\":true}]",
+    description: "按顺序提交完整目标列表。每项必填 link，编辑时带目标 id。weight 默认 100，enabled 默认 true。vpn_required 表示向中国大陆访客显示 VPN 提醒，新增默认 false，更新省略时沿用原值。省略 targets 保留原列表",
+    example: r#"[{"link":"https://a.example.com","weight":100,"enabled":true,"vpn_required":true}]"#,
     values: &[],
 };
 
@@ -340,7 +340,7 @@ const URL_OBJECT: &str = r#"{
   "transit_page_override": "follow",
   "exit_page_override": "follow",
   "categories": [{"id": 1, "name": "活动"}],
-  "targets": [{"id": 3, "link": "https://example.com/spring", "weight": 100, "enabled": true, "sort_order": 0}],
+  "targets": [{"id": 3, "link": "https://example.com/spring", "weight": 100, "enabled": true, "vpn_required": false, "sort_order": 0}],
   "target_mode": "single",
   "open_mode": "direct",
   "prefix_length": 5
@@ -785,9 +785,14 @@ fn param_json(p: &Param) -> Value {
             "example": p.example,
         });
         if p.kind == "array" {
+            let items = if p.name == "targets" {
+                crate::mcp::tools::target_schema()
+            } else {
+                json!({ "type": "integer" })
+            };
             out = json!({
                 "type": "array",
-                "items": { "type": "integer" },
+                "items": items,
                 "description": p.description,
                 "example": serde_json::from_str::<Value>(p.example).unwrap_or(Value::Null),
             });
@@ -821,6 +826,8 @@ fn component_schemas() -> Value {
         "id": {"type": "integer", "description": "网址编号，就是 urls.id；删除后不补号，和短码并存"},
         "name": {"type": "string", "description": "名称"},
         "link": {"type": "string", "description": "目标链接"},
+        "targets": param_json(&P_TARGETS),
+        "target_mode": param_json(&P_TARGET_MODE),
         "note": {"type": "string", "nullable": true, "description": "备注"},
         "entry_domain": {"type": "string", "description": "入口域名，「前缀.根域名」"},
         "entry_pooled": {"type": "boolean", "description": "入口根域名当前是否在入口池里；不在时短链暂时打不开"},

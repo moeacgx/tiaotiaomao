@@ -6,6 +6,20 @@
 
 在后台「域名池」添加域名后，默认手动设置 DNS 和宝塔或 Nginx 反代，再验证公网回源。入口用固定主机名，中转和出口用通配配置。启用并配置 Cloudflare 插件后，可以选择自动接入。配置步骤见[域名接入规格](docs/spec.md#域名接入)。
 
+## 目标网址访问前提醒
+
+在「短链」新建或编辑时，给需要提醒的线路勾选「需 VPN 打开」。仅中国大陆公网访客选中这条线路时会看到目标域名和「继续访问」按钮。已有线路默认关闭。提醒与浏览统计共用下列访客地址来源，配置变更后重启生效。
+
+- **Cloudflare 直接回源**。程序按 TCP 对端核对 Cloudflare 官方网段，再读取 `CF-Connecting-IP` 和 `CF-IPCountry`。开启 Cloudflare 的 IP 地理位置功能并保留这两个头，国家代码 `CN` 即可触发提醒。
+- **宝塔或 Nginx 反代**。将 `TIAOTIAOMAO_TRUSTED_PROXIES` 设为与程序建立连接的反代 CIDR，多个用逗号分隔。同机回环示例为 `127.0.0.1/32,::1/128`。默认列表为空。反代必须用连接来源覆盖 `X-Real-IP`，禁止透传访客提交的同名头。前面还有 Cloudflare 时保留上述两个 CF 头，并让 `X-Real-IP` 传递 Cloudflare 边缘地址。如果 Nginx 已改写 `$remote_addr`，应使用 `$realip_remote_addr` 取得原始对端。
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+```
+
+- **普通公网访问或没有 Cloudflare 国家头**。下载 [DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite) 的免费 IPv4/IPv6 CSV 文件，把 `TIAOTIAOMAO_GEOIP_CSV` 指向本地 `.csv.gz` 或解压后的 `.csv` 绝对路径。每行依次为起始地址、结束地址、两位国家代码，无表头。数据由 [DB-IP](https://db-ip.com/) 提供，按 CC BY 4.0 授权。可按月替换文件后重启。程序仅在本地查询，缺少数据或解析失败时按未知地区继续访问。
+
 ## 版本和命令行
 
 当前版本 1.4.0。程序里的版本号从 `Cargo.toml` 的 `version` 读取。

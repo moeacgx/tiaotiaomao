@@ -40,7 +40,9 @@
 
 网址、分类、三个全局开关也存在 SQLite 中。详见 `src/storage/`。
 
-每条网址的目标网址在 `url_targets` 表里（`src/storage/targets.rs`）：编号、所属网址、链接、权重、是否启用、排序、创建时间，外键指向 `urls` 并级联删除。`urls.link` 是排在最前面的那条目标，保存目标时一起同步，所以读 `urls.link` 的旧代码路径和导出看到的是真实目标。
+每条网址的目标网址在 `url_targets` 表里（`src/storage/targets.rs`）：编号、所属网址、链接、权重、是否启用、需 VPN 打开（`vpn_required`）、排序、创建时间，外键指向 `urls` 并级联删除。启动时 `migrate_url_targets` 给旧表补上默认值为 0 的标记列。`Storage::save_url` 在同一事务内提交短链、目标、短码和分类。`urls.link` 同步为第一条目标，供旧代码路径和导出读取。
+
+页面、API 和 MCP 共用 `targets[].vpn_required`。输入用可选布尔值，更新已有目标编号时用 `COALESCE` 保留省略的标记。无编号的旧请求按相同链接和出现顺序从剩余旧行继承，新增默认关闭。单独修改或轮换 `link` 只更新第一行链接。
 
 每个目标最近一次的检测结果在 `target_status` 表里，一个目标一行（主键就是目标编号）：状态（`available` / `slow` / `down`）、HTTP 状态码、耗时毫秒、检测时间、失败原因。写入时按主键覆盖。
 
@@ -80,7 +82,7 @@ Cloudflare 插件写入的 zone ID、`@` 和 `*` 记录 ID、证书状态存在 
 
 跳转引擎按 `docs/spec.md` 执行一次访问：认出入口，按该网址的中转层数逐层处理中转，再按出口规则结束这一次访问。实现在 `src/core/jump_engine.rs`。
 
-某一层没有可调度域名时，引擎跳过这一层，链路继续。出口池没有可调度域名时，引擎跳过出口，直接打开目标链接。引擎不停在当前页。
+某一层没有可调度域名时，引擎跳过这一层，链路继续。出口池没有可调度域名时，引擎跳过出口，给出直接打开目标的动作。HTTP 层在执行最终动作前处理访问提醒。
 
 可调度由核心的调度开关和根域名颜色一起决定。监测插件不决定能不能抽。
 
@@ -115,12 +117,18 @@ Cloudflare 插件写入的 zone ID、`@` 和 `*` 记录 ID、证书状态存在 
 
 发布页在 `src/server/board.rs`：服务端渲染的中文页面，移动端优先，不出现横向滚动，不弹任何浏览器原生窗口，图标用后台同一份 Tabler sprite。
 
+`src/server/visitor.rs` 从 `ConnectInfo` 取得 TCP 对端。仅 `TIAOTIAOMAO_TRUSTED_PROXIES` 指定的反代可以通过单值 `X-Real-IP` 传入上一跳。复用监测插件的 Cloudflare 双栈网段判断和 Cloudflare 插件的公网单播校验。仅上一跳是 Cloudflare 时读取 `CF-Connecting-IP` 和国家头，必需的地址缺失、重复或无效时按未知处理。发布页只给大陆访客的已标记线路加标签，点选时按请求重新解析。
+
+普通来源或可信 Cloudflare 请求缺少国家头时，`src/server/geo.rs` 在本地查询 `TIAOTIAOMAO_GEOIP_CSV`。启动加载 DB-IP Country Lite 的 CSV 或 gzip 文件，按 IPv4、IPv6 地址排序保存 CN 区间，每次二分查找。不会把访客地址发往外部服务。库缺失、读取或解析失败、无匹配、非公网地址及非 CN 代码均不触发提醒。部署配置见 [README](../README.md#目标网址访问前提醒)。
+
+完成选线和随机前缀生成后，`plan_jump` 只在大陆访客选中已标记目标时把最后一个动作换成 `PageAction::VpnWarning`，保存完整目标和实际是否嵌套。提醒替代最后一跳的自动跳转或嵌套，之前各跳照常执行。所有层都跳过时用本次入口主机名保存一跳并直接显示提醒。`POST /_hop/<令牌>/<序号>/continue` 复用 `VisitStore` 校验有效期、Host、序号和动作类型，只能打开已确定的地址。嵌套出口在确认后才渲染 iframe。确认请求不重新抽取或计数。
+
 ## HTTP 服务
 
 主程序是一个 axum 服务，实现在 `src/server/`。后台挂在 `/admin`，其余所有请求都进跳转，用请求的 Host 判断：
 
-- **入口**：Host 是 `前缀.入口域名`，路径是 `/短码`。前缀必须是这条入口根域名上操作者设定的前缀，根域名必须已入池。核心找到网址、读三个全局开关、交给跳转引擎，页面层把结果排成每一跳的动作，服务器回 302 到第一跳。每一层都被跳过（池子里没有可调度域名）时，直接 302 到目标链接。
-- **后续跳**：路径是 `/_hop/<令牌>/<序号>`，Host 必须是这一跳抽中的主机名。按这一跳的动作回应：显示 0.5 秒页面、立即 302，或者显示嵌套出口页。
+- **入口**：Host 是 `前缀.入口域名`，路径是 `/短码`。前缀必须是这条入口根域名上操作者设定的前缀，根域名必须已入池。核心找到网址、读三个全局开关、交给跳转引擎，页面层把结果排成每一跳的动作，服务器回 302 到第一跳。每一层都被跳过时，直接 302 到目标链接或显示访问前提醒。
+- **后续跳**：路径是 `/_hop/<令牌>/<序号>`，Host 必须是这一跳抽中的主机名。按这一跳的动作回应：显示 0.5 秒页面、立即 302、显示访问前提醒，或者显示嵌套出口页。
 - **其他**：不是空白 404，见 `docs/spec.md` 的「访问不到时」。
 
 一次访问在入口这一步就整条规划好：中转和出口的主机名、每一跳是否停留。规划结果按随机令牌放在进程内存里，十分钟后失效，数量有上限。短链里只有入口，每一跳的地址里只有令牌和序号，不带整条链。下一次访问回到入口，重新抽，换新令牌。进程重启后，已经在路上的访问会看到「访问已过期」，重新打开短链即可。
@@ -131,7 +139,7 @@ Cloudflare 插件写入的 zone ID、`@` 和 `*` 记录 ID、证书状态存在 
 
 ## 浏览统计
 
-浏览统计在入口这一步记数，口径写在 `docs/spec.md` 的「浏览统计」。只有入口访问返回了跳转，才会记数：`src/server/mod.rs` 的 `entry_visit` 把成功的访问交给 `count_visit`，中转和出口的后续跳、404、后台页面都不经过它。记数发生在响应已经决定之后，写库出错只记日志，不影响跳转。
+浏览统计在入口这一步记数，口径写在 `docs/spec.md` 的「浏览统计」。`src/server/mod.rs` 的 `entry_request` 把已规划成功的跳转或提醒交给 `count_visit`，继续访问、中转和出口的后续跳、404、后台页面都不经过它。记数发生在响应已经决定之后，写库出错只记日志，不影响跳转。
 
 数据在五张表里。`visit_daily`、`visitor_daily`、`visitor_salt` 的建表和迁移在 `src/storage/visits.rs`，`visit_hourly` 和 `visit_events` 在 `src/storage/visit_ext.rs`：
 
@@ -141,7 +149,7 @@ Cloudflare 插件写入的 zone ID、`@` 和 `*` 记录 ID、证书状态存在 
 - `visitor_salt`：每天一个随机盐，每天第一次访问时生成，同时清掉过期的访客记录和盐。
 - `visit_events`：最近访客明细，一次有效访问一行：时间、日期、短链、入口根域名、类型、访客标识、IP、User-Agent（截到 300 个字符）。`at DESC` 和 `day` 两个索引。没有外键，短链删除后行还在，查询时左连接 `urls` 取名称，取不到就标「短链已删除」。保留最近 7 天、最多 5 万行，写入时每 100 次访问清一次，先删过期日期，再删超出条数的最旧行。
 
-日期运算集中在 `src/stats.rs`：时区只在这里读一次（`TIAOTIAOMAO_TZ_OFFSET_HOURS`，旧名 `MULTIHOP_TZ_OFFSET_HOURS`，默认 8），今日、昨天、近 7 天、近 30 天的起止日期和当前小时都在这里算。真人和蜘蛛的判断在 `src/server/bot_detect.rs`，访客标识和客户端 IP 的取法在 `src/server/visitor.rs`。入口前面有 Cloudflare 时取 `CF-Connecting-IP`，没有就取 TCP 对端地址，所以服务用 `into_make_service_with_connect_info` 启动。
+日期运算集中在 `src/stats.rs`：时区只在这里读一次（`TIAOTIAOMAO_TZ_OFFSET_HOURS`，旧名 `MULTIHOP_TZ_OFFSET_HOURS`，默认 8），今日、昨天、近 7 天、近 30 天的起止日期和当前小时都在这里算。真人和蜘蛛的判断在 `src/server/bot_detect.rs`，访客标识和客户端 IP 的取法在 `src/server/visitor.rs`。服务用 `into_make_service_with_connect_info` 启动，统计与访问提醒共用入口解析出的访客地址。
 
 IP 写进 `visit_events` 前经过 `src/server/ip_store.rs`，模式由 `TIAOTIAOMAO_STORE_IP`（旧名 `MULTIHOP_STORE_IP`）决定：`masked`（默认）只留 IPv4 前三段或 IPv6 前三组，`full` 写完整地址，`off` 不写。取值无效时按 `masked` 处理。访客标识不管哪种模式都按真实地址算。设备和系统的解析在 `src/server/ua_info.rs`，只按 User-Agent 关键词匹配。
 

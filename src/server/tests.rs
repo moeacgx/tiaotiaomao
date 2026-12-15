@@ -725,6 +725,9 @@ const FIREFOX: &str =
 /// An entry request with the given extra headers
 async fn visit_with(app: &App, path: &str, headers: &[(&str, &str)]) -> Resp {
     let mut builder = Request::builder()
+        .extension(ConnectInfo(
+            "104.16.0.0:5555".parse::<SocketAddr>().unwrap(),
+        ))
         .method(Method::GET)
         .uri(path)
         .header(header::HOST, ENTRY_HOST);

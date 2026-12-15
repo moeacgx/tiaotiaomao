@@ -3,6 +3,8 @@
 //! `urls.link` 是旧代码路径和导出读的那一列，它一直跟着排在最前面的那条目标。写入目标
 //! 之后顺手把它同步过去，所以读 `urls.link` 的地方看到的永远是一条真实的目标。
 
+use std::collections::{HashMap, HashSet, VecDeque};
+
 use rusqlite::{OptionalExtension, Result as SqlResult};
 
 use super::types::{TargetHealth, TargetRecord, TargetStatusRecord};
@@ -16,6 +18,8 @@ pub struct TargetInput {
     pub link: String,
     pub weight: i32,
     pub enabled: bool,
+    /// 旧调用方省略此项时保留已有标记。
+    pub vpn_required: Option<bool>,
 }
 
 /// One row of the「网址状态」page: the target plus the short link it belongs to
@@ -34,8 +38,9 @@ fn map_target(row: &rusqlite::Row<'_>) -> SqlResult<TargetRecord> {
         link: row.get(2)?,
         weight: row.get(3)?,
         enabled: row.get::<_, i64>(4)? != 0,
-        sort_order: row.get(5)?,
-        created_at: row.get(6)?,
+        vpn_required: row.get::<_, i64>(5)? != 0,
+        sort_order: row.get(6)?,
+        created_at: row.get(7)?,
     })
 }
 
@@ -50,7 +55,8 @@ fn map_status(row: &rusqlite::Row<'_>) -> SqlResult<TargetStatusRecord> {
     })
 }
 
-const TARGET_COLUMNS: &str = "id, url_id, link, weight, enabled, sort_order, created_at";
+const TARGET_COLUMNS: &str =
+    "id, url_id, link, weight, enabled, vpn_required, sort_order, created_at";
 const STATUS_COLUMNS: &str = "target_id, status, http_status, latency_ms, checked_at, error";
 
 impl Storage {
@@ -81,7 +87,7 @@ impl Storage {
     /// Targets with their short link and latest probe result, newest failures first on the page
     pub fn target_rows(&self) -> StorageResult<Vec<TargetRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT t.id, t.url_id, t.link, t.weight, t.enabled, t.sort_order, t.created_at,
+            "SELECT t.id, t.url_id, t.link, t.weight, t.enabled, t.vpn_required, t.sort_order, t.created_at,
                     u.name,
                     s.target_id, s.status, s.http_status, s.latency_ms, s.checked_at, s.error
              FROM url_targets t
@@ -92,15 +98,15 @@ impl Storage {
         let rows = stmt
             .query_map([], |row| {
                 let mut target = map_target(row)?;
-                let url_name: String = row.get(7)?;
-                let status = match row.get::<_, Option<i64>>(8)? {
+                let url_name: String = row.get(8)?;
+                let status = match row.get::<_, Option<i64>>(9)? {
                     Some(id) => Some(TargetStatusRecord {
                         target_id: id,
-                        status: TargetHealth::parse(&row.get::<_, String>(9)?),
-                        http_status: row.get(10)?,
-                        latency_ms: row.get(11)?,
-                        checked_at: row.get(12)?,
-                        error: row.get(13)?,
+                        status: TargetHealth::parse(&row.get::<_, String>(10)?),
+                        http_status: row.get(11)?,
+                        latency_ms: row.get(12)?,
+                        checked_at: row.get(13)?,
+                        error: row.get(14)?,
                     }),
                     None => None,
                 };
@@ -131,48 +137,55 @@ impl Storage {
     /// Replace the whole set of targets of a short link. Rows whose id is still present are
     /// updated in place (so their probe result is kept), the rest are inserted, and rows that
     /// are gone are deleted. `urls.link` follows the first target.
-    pub fn replace_targets(&mut self, url_id: i64, targets: &[TargetInput]) -> StorageResult<()> {
+    pub fn replace_targets(&self, url_id: i64, targets: &[TargetInput]) -> StorageResult<()> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let keep: Vec<i64> = targets.iter().filter_map(|t| t.id).collect();
-        {
-            // drop the rows that are no longer in the list
-            let existing = self.list_targets(url_id)?;
-            for row in existing {
-                if !keep.contains(&row.id) {
-                    self.conn
-                        .execute("DELETE FROM url_targets WHERE id = ?1", [row.id])?;
-                }
+        let keep: HashSet<i64> = targets.iter().filter_map(|t| t.id).collect();
+        let mut retained = HashSet::new();
+        // 旧客户端可能只回传链接。排除已有编号的行，按相同链接出现的顺序逐一匹配。
+        let mut previous: HashMap<String, VecDeque<bool>> = HashMap::new();
+        for row in self.list_targets(url_id)? {
+            if keep.contains(&row.id) {
+                retained.insert(row.id);
+            } else {
+                previous
+                    .entry(row.link)
+                    .or_default()
+                    .push_back(row.vpn_required);
+                self.conn
+                    .execute("DELETE FROM url_targets WHERE id = ?1", [row.id])?;
             }
         }
         for (index, target) in targets.iter().enumerate() {
-            let existing = match target.id {
-                Some(id) => self
-                    .get_target(id)
-                    .ok()
-                    .filter(|row| row.url_id == url_id)
-                    .map(|row| row.id),
-                None => None,
-            };
-            match existing {
+            match target.id.filter(|id| retained.contains(id)) {
                 Some(id) => {
                     self.conn.execute(
-                        "UPDATE url_targets SET link = ?2, weight = ?3, enabled = ?4, sort_order = ?5
+                        "UPDATE url_targets SET link = ?2, weight = ?3, enabled = ?4,
+                         vpn_required = COALESCE(?5, vpn_required), sort_order = ?6
                          WHERE id = ?1",
-                        (id, &target.link, target.weight, target.enabled as i64, index as i64),
+                        (
+                            id,
+                            &target.link,
+                            target.weight,
+                            target.enabled,
+                            target.vpn_required,
+                            index as i64,
+                        ),
                     )?;
                 }
                 None => {
+                    let old_flag = previous.get_mut(&target.link).and_then(VecDeque::pop_front);
                     self.conn.execute(
-                        "INSERT INTO url_targets (url_id, link, weight, enabled, sort_order, created_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        "INSERT INTO url_targets (url_id, link, weight, enabled, vpn_required, sort_order, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                         (
                             url_id,
                             &target.link,
                             target.weight,
                             target.enabled as i64,
+                            target.vpn_required.or(old_flag).unwrap_or(false),
                             index as i64,
                             now,
                         ),
@@ -184,7 +197,7 @@ impl Storage {
     }
 
     /// `urls.link` follows the first target, so code that still reads it sees a real target
-    pub fn sync_first_link(&mut self, url_id: i64) -> StorageResult<()> {
+    pub fn sync_first_link(&self, url_id: i64) -> StorageResult<()> {
         let first: Option<String> = self
             .conn
             .query_row(
@@ -202,7 +215,7 @@ impl Storage {
 
     /// Keep `urls.link`'s target in step when only the short link's `link` was changed (the
     /// rotate path and old clients).
-    pub fn sync_first_target_from_link(&mut self, url_id: i64, link: &str) -> StorageResult<()> {
+    pub fn sync_first_target_from_link(&self, url_id: i64, link: &str) -> StorageResult<()> {
         let first: Option<i64> = self
             .conn
             .query_row(
@@ -362,12 +375,14 @@ mod tests {
                         link: "https://a.com/new".to_string(),
                         weight: 200,
                         enabled: true,
+                        vpn_required: None,
                     },
                     TargetInput {
                         id: None,
                         link: "https://b.com/".to_string(),
                         weight: 50,
                         enabled: false,
+                        vpn_required: None,
                     },
                 ],
             )

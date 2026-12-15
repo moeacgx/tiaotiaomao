@@ -3,19 +3,92 @@
 //! result are stored. The same person has the same id all day and a different one tomorrow.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::OnceLock;
 
 use axum::http::HeaderMap;
+use ipnet::IpNet;
 use sha2::{Digest, Sha256};
 
-/// The entry domains sit behind Cloudflare, which puts the visitor's address in
-/// `CF-Connecting-IP`. Without that header the address of the TCP peer is used.
-/// `X-Forwarded-For` is never read: anyone can send it.
-pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<IpAddr> {
-    let from_cloudflare = headers
-        .get("cf-connecting-ip")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|text| text.trim().parse::<IpAddr>().ok());
-    from_cloudflare.or_else(|| peer.map(|addr| addr.ip()))
+use super::geo::MainlandRanges;
+use crate::plugins::{cloudflare::is_public_unicast, monitor::is_cloudflare_ip};
+
+pub(super) struct Sources {
+    proxies: Vec<IpNet>,
+    mainland: MainlandRanges,
+}
+
+/// 路由初始化时一次性加载，访问时只做内存查询。
+pub(super) fn sources() -> &'static Sources {
+    static SOURCES: OnceLock<Sources> = OnceLock::new();
+    SOURCES.get_or_init(|| {
+        let proxies = crate::env_compat::var("TIAOTIAOMAO_TRUSTED_PROXIES")
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(|s| s.trim().parse::<IpNet>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap_or_else(|_| {
+                        tracing::warn!("可信反代 CIDR 配置无效，忽略 X-Real-IP");
+                        Vec::new()
+                    })
+            })
+            .unwrap_or_default();
+        Sources {
+            proxies,
+            mainland: MainlandRanges::from_env(),
+        }
+    })
+}
+
+fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let all = headers.get_all(name);
+    let mut values = all.iter();
+    let first = values.next()?.to_str().ok()?.trim();
+    values.next().is_none().then_some(first)
+}
+
+#[derive(Default)]
+pub(super) struct Visitor {
+    pub ip: Option<IpAddr>,
+    pub mainland: bool,
+}
+
+pub(super) fn resolve(headers: &HeaderMap, peer: Option<SocketAddr>) -> Visitor {
+    let Some(peer) = peer else {
+        return Visitor::default();
+    };
+    let sources = sources();
+    let mut upstream = peer.ip().to_canonical();
+    // 只有指定反代可用覆盖写入的 X-Real-IP 证明上一跳地址。
+    if sources.proxies.iter().any(|net| net.contains(&upstream)) {
+        let Some(ip) = single_header(headers, "x-real-ip").and_then(|v| v.parse::<IpAddr>().ok())
+        else {
+            return Visitor::default();
+        };
+        upstream = ip.to_canonical();
+    }
+    let cloudflare = is_cloudflare_ip(&upstream.to_string());
+    let ip = if cloudflare {
+        let Some(ip) =
+            single_header(headers, "cf-connecting-ip").and_then(|v| v.parse::<IpAddr>().ok())
+        else {
+            return Visitor::default();
+        };
+        ip.to_canonical()
+    } else {
+        upstream
+    };
+    let mainland = is_public_unicast(ip)
+        && if cloudflare && headers.contains_key("cf-ipcountry") {
+            single_header(headers, "cf-ipcountry")
+                .is_some_and(|code| code.eq_ignore_ascii_case("CN"))
+        } else {
+            sources.mainland.contains(ip)
+        };
+    Visitor {
+        ip: Some(ip),
+        mainland,
+    }
 }
 
 /// 16 hex characters
@@ -37,6 +110,10 @@ pub fn visitor_id(salt: &str, ip: Option<IpAddr>, user_agent: &str) -> String {
 mod tests {
     use super::*;
 
+    fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<IpAddr> {
+        resolve(headers, peer).ip
+    }
+
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
         for (name, value) in pairs {
@@ -53,12 +130,12 @@ mod tests {
     fn cloudflare_header_wins_over_the_peer_address() {
         let h = headers(&[("cf-connecting-ip", "198.51.100.7")]);
         assert_eq!(
-            client_ip(&h, peer("10.0.0.1:5555")),
+            client_ip(&h, peer("104.16.0.0:5555")),
             Some("198.51.100.7".parse().unwrap())
         );
         let v6 = headers(&[("cf-connecting-ip", "2001:db8::1")]);
         assert_eq!(
-            client_ip(&v6, peer("10.0.0.1:5555")),
+            client_ip(&v6, peer("104.16.0.0:5555")),
             Some("2001:db8::1".parse().unwrap())
         );
     }

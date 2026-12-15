@@ -10,6 +10,7 @@ const ICONS: &str = include_str!("../admin/assets/vendor/tabler/tabler-icons-spr
 /// 发布页上的一条线路
 pub struct BoardLine {
     pub target_id: i64,
+    pub vpn_warning: bool,
     /// 显示给访客的地址（目标网址的主机名）
     pub host: String,
     /// 完整目标网址，作为按钮的说明
@@ -76,6 +77,7 @@ body{margin:0;background:#f4f5f7;color:#1f2328;font:14px/1.55 system-ui,-apple-s
 .pill.ok{background:#e8f7ee;color:#16a34a}\
 .pill.slow{background:#fdf3e3;color:#d97706}\
 .pill.off{background:#f3f4f6;color:#9ca3af}\
+.pill.vpn{display:inline-block;background:#fff1cb;color:#844400;font-size:12px;margin-top:4px}\
 .lat{font-size:11px;color:#6b7280;flex:none;font-variant-numeric:tabular-nums}\
 .go{flex:none;border:0;background:#2563eb;color:#fff;border-radius:10px;padding:8px 14px;font-size:13px;font-weight:500;text-decoration:none;display:inline-flex;align-items:center;gap:5px}\
 .go .icon{width:14px;height:14px}\
@@ -83,7 +85,7 @@ body{margin:0;background:#f4f5f7;color:#1f2328;font:14px/1.55 system-ui,-apple-s
 .foot{margin-top:14px;color:#9ca3af;font-size:12px;text-align:center}\
 .icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}\
 .upd{display:inline-flex;align-items:center;gap:4px}\
-@media(max-width:380px){.lat{display:none}}";
+@media(max-width:380px){.lat{display:none}.pill.vpn{padding:2px 4px;overflow-wrap:anywhere}}";
 
 /// 发布页 HTML
 pub fn board_page(site_name: &str, code: &str, lines: &[BoardLine], summary: &str) -> String {
@@ -107,11 +109,12 @@ pub fn board_page(site_name: &str, code: &str, lines: &[BoardLine], summary: &st
         };
         rows.push_str(&format!(
             "<div class=\"row\"><div class=\"idx\">{index}</div>\
-             <div class=\"meta\"><b title=\"{link}\">{host}</b><small title=\"{link}\">{link}</small></div>\
+             <div class=\"meta\"><b title=\"{link}\">{host}</b><small title=\"{link}\">{link}</small>{vpn}</div>\
              <span class=\"pill {class}\">{label}</span><span class=\"lat\">{latency}</span>{button}</div>",
             index = index + 1,
             link = escape(&line.link),
             host = escape(&line.host),
+            vpn = if line.vpn_warning { r#"<span class="pill vpn">需 VPN 打开</span>"# } else { "" },
             latency = latency_text(line.latency_ms),
         ));
     }
@@ -146,6 +149,7 @@ mod tests {
     fn line(id: i64, host: &str, status: TargetHealth, ms: Option<i64>) -> BoardLine {
         BoardLine {
             target_id: id,
+            vpn_warning: false,
             host: host.to_string(),
             link: format!("https://{}/", host),
             status,

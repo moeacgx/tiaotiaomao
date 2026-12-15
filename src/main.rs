@@ -161,7 +161,7 @@ async fn serve() {
 
     tracing::info!("服务已启动：http://{}（后台在 /admin/login）", addr);
 
-    // the peer address is what visitors are told apart by when no CF-Connecting-IP arrives
+    // 从 TCP 对端开始判断可信反代，再解析访客地址。
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

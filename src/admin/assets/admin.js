@@ -930,6 +930,7 @@
       '<div class="target-field"><input type="text" class="form-control target-link" placeholder="https://example.com/page" autocomplete="off" spellcheck="false"><div class="target-feedback" hidden></div></div>' +
       '<span class="target-weight"><input type="number" class="form-control target-weight-input" min="1" max="1000" step="1" value="100" aria-label="权重" title="权重，1 到 1000"></span>' +
       '<label class="target-toggle" title="启用或停用这条线路"><input type="checkbox" class="target-enabled" checked><span>启用</span></label>' +
+      '<label class="target-toggle" title="中国大陆访客打开此线路前显示 VPN 提醒"><input type="checkbox" class="target-vpn-required"><span>需 VPN 打开</span></label>' +
       '<button type="button" class="btn btn-sm btn-tint-danger target-remove" aria-label="删除这条网址" title="删除"><svg class="icon"><use href="#icon-trash"/></svg></button>';
     return row;
   }
@@ -967,6 +968,8 @@
           $('.target-link', current).value = '';
           $('.target-weight-input', current).value = '100';
           $('.target-enabled', current).checked = true;
+          $('.target-vpn-required', current).checked = false;
+          delete current.dataset.id;
           setTargetRowError(current, '');
         } else {
           current.remove();
@@ -1026,7 +1029,8 @@
         id: row.dataset.id ? Number(row.dataset.id) : null,
         link: value,
         weight: weight,
-        enabled: !!($('.target-enabled', row) || {}).checked
+        enabled: !!($('.target-enabled', row) || {}).checked,
+        vpn_required: ($('.target-vpn-required', row) || {}).checked
       });
     });
     return { targets: out, firstInvalid: bad };

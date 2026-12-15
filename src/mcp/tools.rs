@@ -71,6 +71,21 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     })
 }
 
+/// MCP 和 OpenAPI 共用目标网址输入定义。
+pub fn target_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["link"],
+        "properties": {
+            "id": { "type": "integer", "description": "修改已有线路时传目标编号" },
+            "link": { "type": "string", "description": "完整的 HTTP 或 HTTPS 网址" },
+            "weight": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
+            "enabled": { "type": "boolean", "default": true },
+            "vpn_required": { "type": "boolean", "description": "中国大陆访客访问前需确认 VPN 提醒。新增默认关闭，修改时省略沿用原值" }
+        }
+    })
+}
+
 fn url_fields() -> Map<String, Value> {
     match json!({
         "name": { "type": "string", "description": "名称" },
@@ -82,6 +97,10 @@ fn url_fields() -> Map<String, Value> {
         "transit_page_override": { "type": "string", "enum": ["follow", "on", "off"], "description": "中转页面：跟随全局、强制开、强制关" },
         "exit_page_override": { "type": "string", "enum": ["follow", "on", "off"], "description": "出口页面：跟随全局、强制开、强制关" },
         "categories": { "type": "array", "items": { "type": "integer" }, "description": "分类编号列表" },
+        "targets": { "type": "array", "items": target_schema(), "description": "按顺序提交完整线路列表" },
+        "target_mode": { "type": "string", "enum": ["single", "auto", "board"] },
+        "open_mode": { "type": "string", "enum": ["direct", "prefix"] },
+        "prefix_length": { "type": "integer", "minimum": 3, "maximum": 8 },
     }) {
         Value::Object(map) => map,
         _ => Map::new(),

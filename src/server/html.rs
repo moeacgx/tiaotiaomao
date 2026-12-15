@@ -51,6 +51,26 @@ fn shell(title: &str, body: &str, script: &str) -> String {
     )
 }
 
+/// 确认页只提交当前访问的相对路径，不把外部地址交给浏览器预加载。
+pub fn vpn_warning(domain: &str, action: &str, board_url: Option<&str>) -> String {
+    let back = board_url
+        .map(|url| format!(r#"<p><a href="{}">返回选线路</a></p>"#, escape_html(url)))
+        .unwrap_or_default();
+    let body = format!(
+        r#"<style>
+main{{max-width:26rem;overflow-wrap:anywhere;line-height:1.6}}
+.notice{{display:inline-grid;place-items:center;width:2.5rem;height:2.5rem;border-radius:50%;background:#fff0ce;color:#854800;font-size:1.5rem;font-weight:700}}
+button{{margin:1rem 0 .5rem;padding:.75rem 2rem;background:#2563eb;color:#fff;border:0;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}}
+button:hover{{background:#1d4ed8}}button:focus-visible,a:focus-visible{{outline:3px solid #1d4ed8;outline-offset:4px}}
+</style><main><span class="notice" aria-hidden="true">!</span><h1>访问前提醒</h1>
+<strong dir="ltr">{domain}</strong><p>该站点无国内直连域名，可能需要 VPN 才能访问。</p>
+<form method="post" action="{action}"><button type="submit">继续访问</button></form>{back}</main>"#,
+        domain = escape_html(domain),
+        action = escape_html(action),
+    );
+    shell("访问前提醒", &body, "")
+}
+
 /// What a stay page says
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StayKind {

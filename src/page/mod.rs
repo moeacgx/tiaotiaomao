@@ -10,6 +10,12 @@ pub const PAGE_DISPLAY_DURATION: Duration = Duration::from_millis(500);
 #[allow(dead_code)] // Public API used by HTTP layer (issue #5)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageAction {
+    /// 只有本次访问的最后一跳可以等待访客确认。
+    VpnWarning {
+        target_url: String,
+        nested: bool,
+        board_url: Option<String>,
+    },
     /// Show transit page, then continue to next hostname
     ShowTransit {
         hostname: String,
