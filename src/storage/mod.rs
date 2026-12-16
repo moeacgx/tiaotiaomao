@@ -569,11 +569,38 @@ impl Storage {
             .map_err(|e| e.into())
     }
 
-    /// Update global switches
+    pub fn get_vpn_purchase_url(&self) -> StorageResult<String> {
+        Ok(self.conn.query_row(
+            "SELECT vpn_purchase_url FROM switches WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn update_switches(&mut self, switches: SwitchesRecord) -> StorageResult<()> {
+        self.patch_switches(
+            Some(switches.dispatch),
+            Some(switches.transit_page),
+            Some(switches.exit_page),
+            None,
+        )
+    }
+
+    /// 一次只写提交的设置。购买链接传空字符串清空，省略则沿用原值。
+    pub fn patch_switches(
+        &mut self,
+        dispatch: Option<bool>,
+        transit_page: Option<bool>,
+        exit_page: Option<bool>,
+        vpn_purchase_url: Option<&str>,
+    ) -> StorageResult<()> {
         self.conn.execute(
-            "UPDATE switches SET dispatch = ?1, transit_page = ?2, exit_page = ?3 WHERE id = 1",
-            (switches.dispatch, switches.transit_page, switches.exit_page),
+            "UPDATE switches SET dispatch = COALESCE(?1, dispatch),
+                                 transit_page = COALESCE(?2, transit_page),
+                                 exit_page = COALESCE(?3, exit_page),
+                                 vpn_purchase_url = COALESCE(?4, vpn_purchase_url)
+             WHERE id = 1",
+            (dispatch, transit_page, exit_page, vpn_purchase_url),
         )?;
         Ok(())
     }

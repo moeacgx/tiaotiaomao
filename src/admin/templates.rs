@@ -1181,7 +1181,7 @@ pub fn category_detail_body(category: &CategoryView, urls: &[UrlView]) -> String
 // Switches
 // ============================================================================
 
-pub fn switches_body(switches: &SwitchesRecord) -> String {
+pub fn switches_body(switches: &SwitchesRecord, purchase_url: &str) -> String {
     let row = |key: &str, title: &str, on: bool, desc: &str| {
         format!(
             "<label class=\"switch-row\">\
@@ -1205,6 +1205,14 @@ pub fn switches_body(switches: &SwitchesRecord) -> String {
     };
     format!(
         "<div class=\"card card-body p-0\">{}{}{}</div>\
+         <form class=\"card card-body\" id=\"vpn-purchase-form\" novalidate>\
+         <label class=\"form-label\" for=\"vpn-purchase-url\">VPN 购买链接（可选）</label>\
+         <div class=\"vpn-purchase-controls\">\
+         <input class=\"form-control\" id=\"vpn-purchase-url\" type=\"url\" name=\"vpn_purchase_url\" value=\"{purchase}\" placeholder=\"https://\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"vpn-purchase-message\" disabled>\
+         <button class=\"btn btn-primary\" type=\"submit\" disabled>保存设置</button>\
+         <button class=\"btn btn-ghost\" type=\"button\" disabled>清空</button></div>\
+         <output class=\"form-hint\" id=\"vpn-purchase-message\" aria-live=\"polite\">所有 VPN 提醒页共用此链接。清空后保存，即可隐藏「获取 VPN」按钮。</output>\
+         </form>\
          <div class=\"alert alert-info\"><svg class=\"icon alert-icon\"><use href=\"#icon-info-circle\"/></svg><div class=\"alert-content\"><strong>说明：</strong>三个开关是全局的，三个域名池共用。切换开关立即生效。监测插件只上报颜色，不会自动拨动调度开关；域名恢复正常后开关也停在你设置的位置。</div></div>",
         row(
             "dispatch",
@@ -1224,6 +1232,7 @@ pub fn switches_body(switches: &SwitchesRecord) -> String {
             switches.exit_page,
             "开启（默认）：出口先停留 0.5 秒，再跳到目标链接或在出口域名上嵌套。关闭：立即跳转。每条短链可以单独覆盖。"
         ),
+        purchase = esc(purchase_url),
     )
 }
 

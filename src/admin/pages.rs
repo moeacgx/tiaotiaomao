@@ -474,7 +474,10 @@ pub async fn category_detail(
 
 pub async fn switches(State(state): State<AppState>, session: Session) -> Response {
     render_page(&state, &session, "switches", "全局开关", |core| {
-        Ok(templates::switches_body(&core.storage().get_switches()?))
+        Ok(templates::switches_body(
+            &core.storage().get_switches()?,
+            &core.storage().get_vpn_purchase_url()?,
+        ))
     })
     .await
 }

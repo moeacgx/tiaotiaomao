@@ -132,10 +132,22 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
             id INTEGER PRIMARY KEY CHECK(id = 1),
             dispatch INTEGER NOT NULL DEFAULT 0 CHECK(dispatch IN (0, 1)),
             transit_page INTEGER NOT NULL DEFAULT 1 CHECK(transit_page IN (0, 1)),
-            exit_page INTEGER NOT NULL DEFAULT 1 CHECK(exit_page IN (0, 1))
+            exit_page INTEGER NOT NULL DEFAULT 1 CHECK(exit_page IN (0, 1)),
+            vpn_purchase_url TEXT NOT NULL DEFAULT ''
         )",
         [],
     )?;
+    let has_purchase_url = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('switches') WHERE name = 'vpn_purchase_url')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !has_purchase_url {
+        conn.execute(
+            "ALTER TABLE switches ADD COLUMN vpn_purchase_url TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
 
     // Insert default switches if not exists
     conn.execute(

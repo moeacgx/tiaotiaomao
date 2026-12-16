@@ -40,6 +40,8 @@
 
 网址、分类、三个全局开关也存在 SQLite 中。详见 `src/storage/`。
 
+后台「全局开关」通过 `GET` 和 `PUT /admin/api/switches` 读取和保存可选的 `vpn_purchase_url`，沿用管理员会话与同源 JSON 请求。SQLite 的 `switches` 单行表在新建和旧库补列时都将该字段默认为空字符串。服务端先校验购买链接，再用一条 `UPDATE` 更新提交的字段，省略的字段由 `COALESCE` 保留原值。
+
 每条网址的目标网址在 `url_targets` 表里（`src/storage/targets.rs`）：编号、所属网址、链接、权重、是否启用、需 VPN 打开（`vpn_required`）、排序、创建时间，外键指向 `urls` 并级联删除。启动时 `migrate_url_targets` 给旧表补上默认值为 0 的标记列。`Storage::save_url` 在同一事务内提交短链、目标、短码和分类。`urls.link` 同步为第一条目标，供旧代码路径和导出读取。
 
 页面、API 和 MCP 共用 `targets[].vpn_required`。输入用可选布尔值，更新已有目标编号时用 `COALESCE` 保留省略的标记。无编号的旧请求按相同链接和出现顺序从剩余旧行继承，新增默认关闭。单独修改或轮换 `link` 只更新第一行链接。
@@ -122,6 +124,8 @@ Cloudflare 插件写入的 zone ID、`@` 和 `*` 记录 ID、证书状态存在 
 普通来源或可信 Cloudflare 请求缺少国家头时，`src/server/geo.rs` 在本地查询 `TIAOTIAOMAO_GEOIP_CSV`。启动加载 DB-IP Country Lite 的 CSV 或 gzip 文件，按 IPv4、IPv6 地址排序保存 CN 区间，每次二分查找。不会把访客地址发往外部服务。库缺失、读取或解析失败、无匹配、非公网地址及非 CN 代码均不触发提醒。部署配置见 [README](../README.md#目标网址访问前提醒)。
 
 完成选线和随机前缀生成后，`plan_jump` 只在大陆访客选中已标记目标时把最后一个动作换成 `PageAction::VpnWarning`，保存完整目标和实际是否嵌套。提醒替代最后一跳的自动跳转或嵌套，之前各跳照常执行。所有层都跳过时用本次入口主机名保存一跳并直接显示提醒。`POST /_hop/<令牌>/<序号>/continue` 复用 `VisitStore` 校验有效期、Host、序号和动作类型，只能打开已确定的地址。嵌套出口在确认后才渲染 iframe。确认请求不重新抽取或计数。
+
+`hop_visit` 渲染 `VpnWarning` 时才从 `switches` 读取购买链接并再次校验。有效链接经 HTML 属性转义后放在确认表单外的「获取 VPN」链接中，使用 `target="_blank"` 和 `rel="noopener noreferrer"`。读取失败、空值或无效值均隐藏购买入口。购买地址只取自服务端配置，继续访问仍只使用 `VisitStore` 中的目标。
 
 ## HTTP 服务
 

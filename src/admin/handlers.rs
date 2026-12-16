@@ -1055,12 +1055,26 @@ pub async fn get_category_urls(
 // Switches
 // ============================================================================
 
+#[derive(Serialize)]
+pub struct SwitchesView {
+    #[serde(flatten)]
+    switches: SwitchesRecord,
+    vpn_purchase_url: String,
+}
+
+fn switches_view(storage: &Storage) -> Result<SwitchesView, AdminError> {
+    Ok(SwitchesView {
+        switches: storage.get_switches()?,
+        vpn_purchase_url: storage.get_vpn_purchase_url()?,
+    })
+}
+
 pub async fn get_switches(
     _auth: Authed,
     State(state): State<AppState>,
-) -> Result<Json<SwitchesRecord>, AdminError> {
+) -> Result<Json<SwitchesView>, AdminError> {
     let switches = state
-        .with_core(|core| Ok(core.storage().get_switches()?))
+        .with_core(|core| switches_view(core.storage()))
         .await?;
     Ok(Json(switches))
 }
@@ -1071,23 +1085,30 @@ pub struct UpdateSwitchesRequest {
     pub dispatch: Option<bool>,
     pub transit_page: Option<bool>,
     pub exit_page: Option<bool>,
+    pub vpn_purchase_url: Option<String>,
 }
 
 pub async fn update_switches(
     _auth: Authed,
     State(state): State<AppState>,
     ApiJson(req): ApiJson<UpdateSwitchesRequest>,
-) -> Result<Json<SwitchesRecord>, AdminError> {
+) -> Result<Json<SwitchesView>, AdminError> {
+    let purchase_url = req.vpn_purchase_url.map(|url| url.trim().to_owned());
+    let url = purchase_url.as_deref().unwrap_or_default();
+    if !url.is_empty() && !validate::valid_vpn_purchase_url(url) {
+        return Err(AdminError::InvalidInput(
+            "请填写以 http:// 或 https:// 开头的完整域名网址，去掉账号信息。".into(),
+        ));
+    }
     let switches = state
         .with_core(move |core| {
-            let current = core.storage().get_switches()?;
-            let switches = SwitchesRecord {
-                dispatch: req.dispatch.unwrap_or(current.dispatch),
-                transit_page: req.transit_page.unwrap_or(current.transit_page),
-                exit_page: req.exit_page.unwrap_or(current.exit_page),
-            };
-            core.storage_mut().update_switches(switches.clone())?;
-            Ok(switches)
+            core.storage_mut().patch_switches(
+                req.dispatch,
+                req.transit_page,
+                req.exit_page,
+                purchase_url.as_deref(),
+            )?;
+            switches_view(core.storage())
         })
         .await?;
     Ok(Json(switches))
