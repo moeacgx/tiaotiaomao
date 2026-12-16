@@ -203,6 +203,10 @@ fn target_difference(
             });
             if let Err(message) = batch_link(&link) {
                 errors.push(format!("线路 {number}：{message}"));
+            } else if let Err(message) =
+                validate::target_mirrors(&link, &target.mirrors(), prefix && target.enabled)
+            {
+                errors.push(format!("线路 {number}：{message}"));
             }
         }
         if prefix && target.enabled && validate::root_domain_target(&link).is_none() {

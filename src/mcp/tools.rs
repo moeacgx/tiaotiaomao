@@ -79,6 +79,7 @@ pub fn target_schema() -> Value {
         "properties": {
             "id": { "type": "integer", "description": "修改已有线路时传目标编号" },
             "link": { "type": "string", "description": "完整的 HTTP 或 HTTPS 网址" },
+            "mirrors": { "type": "array", "items": { "type": "string" }, "description": "按顺序填写备用主机名，主域名来自 link。省略沿用原值，空数组清空备用" },
             "weight": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
             "enabled": { "type": "boolean", "default": true },
             "vpn_required": { "type": "boolean", "description": "中国大陆访客访问前需确认 VPN 提醒。新增默认关闭，修改时省略沿用原值" }

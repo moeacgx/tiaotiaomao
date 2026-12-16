@@ -901,6 +901,7 @@ fn targets_block(url: Option<&UrlView>) -> String {
             rows.push_str(&target_row_html(
                 Some(target.id),
                 &target.link,
+                &target.mirrors,
                 target.weight,
                 target.enabled,
                 target.vpn_required,
@@ -908,7 +909,7 @@ fn targets_block(url: Option<&UrlView>) -> String {
         }
     }
     if rows.is_empty() {
-        rows.push_str(&target_row_html(None, "", 100, true, false));
+        rows.push_str(&target_row_html(None, "", &[], 100, true, false));
     }
     let mode = url.map(|u| u.target_mode.as_str()).unwrap_or("single");
     let open_mode = url.map(|u| u.open_mode.as_str()).unwrap_or("direct");
@@ -919,10 +920,11 @@ fn targets_block(url: Option<&UrlView>) -> String {
 <div><div class="targets-title">目标网址</div><div class="form-hint">一条短链可以对应多条目标网址。拖动左侧手柄调整顺序，权重大的先试，停用的线路不会被使用。</div></div>
 </div>
 <div class="target-rows" id="target-rows">{rows}</div>
+<template id="new-target-row">{empty_row}</template>
 <button type="button" class="target-add" data-action="target-add"><svg class="icon"><use href="#icon-plus"/></svg>添加网址</button>
 <div class="form-grid targets-options">
 <div><label class="form-label">打开方式</label><select id="u-target-mode" name="target_mode" class="form-select">{mode_options}</select>
-<div class="form-hint">单网址：直接打开唯一的目标。自动挑可用：按顺序挑第一条能打开的，全都不可用时展示发布页。发布页：不跳转，列出全部线路由访客自己点。</div></div>
+<div class="form-hint">单网址打开首条启用线路的主地址。自动挑可用按权重和域名顺序选择，全部失败时展示发布页。发布页在最后一跳供访客选线。</div></div>
 <div><label class="form-label">跳转方式</label><select id="u-open-mode" name="open_mode" class="form-select">{open_options}</select>
 <div class="form-hint" id="prefix-hint">随机二级前缀加在被点击线路自己的域名前面：点 a.com 打开 afad.a.com。只有启用的线路都是根域名时才可选。</div>
 <div class="form-feedback" id="prefix-blocked"></div></div>
@@ -930,6 +932,7 @@ fn targets_block(url: Option<&UrlView>) -> String {
 </div>
 </div>"##,
         rows = rows,
+        empty_row = target_row_html(None, "", &[], 100, true, false),
         open_mode = esc(open_mode),
         mode_options = select_options(
             &[
@@ -951,19 +954,31 @@ fn targets_block(url: Option<&UrlView>) -> String {
 fn target_row_html(
     id: Option<i64>,
     link: &str,
+    mirrors: &[String],
     weight: i32,
     enabled: bool,
     vpn_required: bool,
 ) -> String {
+    let hosts = crate::storage::target_host(link)
+        .into_iter()
+        .chain(mirrors.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
     format!(
         "<div class=\"target-row\"{id_attr}>\
          <button type=\"button\" class=\"target-grip\" draggable=\"true\" aria-label=\"拖动排序\" title=\"拖动排序\"><svg class=\"icon\"><use href=\"#icon-stack-2\"/></svg></button>\
-         <div class=\"target-field\"><input type=\"text\" class=\"form-control target-link\" value=\"{link}\" placeholder=\"https://example.com/page\" autocomplete=\"off\" spellcheck=\"false\"><div class=\"target-feedback\"></div></div>\
+         <div class=\"target-field\"><input type=\"text\" class=\"form-control target-link\" value=\"{link}\" placeholder=\"https://example.com/page\" autocomplete=\"off\" spellcheck=\"false\">\
+         <details class=\"target-domains\"><summary><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#icon-chevron-down\"/></svg>同站多域名<span></span></summary>\
+         <label class=\"form-label\">域名列表，每行一个，首行为主域名\
+         <textarea rows=\"4\" class=\"form-control target-hosts\" autocapitalize=\"none\" spellcheck=\"false\" autocomplete=\"off\">{hosts}</textarea></label>\
+         <div class=\"form-hint\">共用原网址的协议、端口、路径、参数和片段。按行排序，保留首行即可清空备用。</div></details>\
+         <div class=\"target-feedback\" role=\"alert\"></div></div>\
          <span class=\"target-weight\"><input type=\"number\" class=\"form-control target-weight-input\" min=\"1\" max=\"1000\" step=\"1\" value=\"{weight}\" aria-label=\"权重\" title=\"权重，1 到 1000\"></span>\
          <label class=\"target-toggle\" title=\"启用或停用这条线路\"><input type=\"checkbox\" class=\"target-enabled\"{checked}><span>启用</span></label>\
          <label class=\"target-toggle\" title=\"中国大陆访客打开此线路前显示 VPN 提醒\"><input type=\"checkbox\" class=\"target-vpn-required\"{vpn_checked}><span>需 VPN 打开</span></label>\
          <button type=\"button\" class=\"btn btn-sm btn-tint-danger target-remove\" aria-label=\"删除这条网址\" title=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div>",
         id_attr = id.map(|v| format!(" data-id=\"{}\"", v)).unwrap_or_default(),
+        hosts = esc(&hosts),
         link = esc(link),
         weight = weight,
         checked = if enabled { " checked" } else { "" },
@@ -1077,8 +1092,9 @@ pub fn targets_body(rows: &[TargetRow], status_filter: Option<&str>) -> String {
              <td class=\"td-latency\">{latency}</td>\
              <td class=\"td-time\">{checked}</td>\
              <td class=\"td-error\"><span class=\"target-error\" title=\"{error_attr}\">{error_text}</span></td>\
-             <td class=\"td-actions\"><div class=\"cell-actions\"><button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"target-check\" data-id=\"{id}\" title=\"重测\" aria-label=\"重测\"><svg class=\"icon\"><use href=\"#icon-refresh\"/></svg></button><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{url_id}/edit\" title=\"编辑短链\" aria-label=\"编辑短链\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a></div></td></tr>",
+             <td class=\"td-actions\"><div class=\"cell-actions\"><button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"target-check\" data-id=\"{id}\" data-candidate=\"{candidate}\" title=\"重测\" aria-label=\"重测\"><svg class=\"icon\"><use href=\"#icon-refresh\"/></svg></button><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{url_id}/edit\" title=\"编辑短链\" aria-label=\"编辑短链\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a></div></td></tr>",
             id = row.target.id,
+            candidate = row.candidate_id,
             url_id = row.url_id,
             name = esc(&row.url_name),
             off = if row.target.enabled {
@@ -1090,7 +1106,7 @@ pub fn targets_body(rows: &[TargetRow], status_filter: Option<&str>) -> String {
             http_status = http_status,
             badge = health_badge(status.as_str(), status.label()),
             latency = latency_cell(row.status.as_ref().and_then(|s| s.latency_ms)),
-            checked = time_cell(row.status.as_ref().map(|s| s.checked_at)),
+            checked = time_cell(row.status.as_ref().map(|s| s.checked_at / 1_000_000_000)),
             error_attr = esc(&error),
             error_text = if error.is_empty() {
                 "—".to_string()

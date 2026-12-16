@@ -1060,7 +1060,8 @@ async fn auto_mode_falls_back_to_the_board_when_every_line_fails() {
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.body.contains("不可用"), "{}", reply.body);
     assert!(reply.body.contains("请选择一条线路打开"));
-    // 不可用的线路按钮是灰的，不带可点的链接
+    // 兜底页也允许手选，操作只指向当前访问。
+    assert!(reply.body.contains("/pick/"));
     assert!(!reply.body.contains(&format!("/{}/t/", code)));
     stop.store(false, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1087,54 +1088,64 @@ async fn board_lists_every_enabled_line_with_its_status() {
     .await;
     let reply = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert!(reply.body.contains("发布页站点"));
+    assert!(!reply.body.contains("发布页站点"));
+    assert!(reply.body.contains("<title>选择线路</title>"));
+    assert!(reply.body.contains("127.0.0.1"));
+    assert!(!reply.body.contains(&base));
     assert!(reply.body.contains("可用"), "{}", reply.body);
     assert!(reply.body.contains("不可用"));
     // 停用的第三条不出现
     assert!(!reply.body.contains(&format!("{}/bad", base)));
-    assert!(reply.body.contains(&format!("/{}/t/", code)));
+    assert!(reply.body.contains("action=\"/_hop/"));
+    assert!(reply.body.contains("1 / 2 条可用"));
     stop.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[tokio::test]
 async fn a_line_on_the_board_is_counted_and_jumps_through_the_chain() {
     let (base, stop) = mock_target_server();
-    let app = app_with_pools(&[], &[]);
+    let app = standard_app();
+    set_switches(&app, false, false, false).await;
     let code = create_url_via_admin(
         &app,
         serde_json::json!({
             "name": "发布页站点",
             "link": format!("{}/ok", base),
             "entry_domain": ENTRY_HOST,
-            "transit_layers": 0,
+            "transit_layers": 2,
             "target_mode": "board",
             "targets": [{"link": format!("{}/ok", base), "weight": 100, "enabled": true}],
         }),
     )
     .await;
-    let board = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
-    let target_id: i64 = {
-        let storage = app.storage.lock().await;
-        let id = storage
-            .get_url_by_entry_and_code(ENTRY_HOST, &code)
-            .unwrap()
-            .id
-            .unwrap();
-        storage.list_targets(id).unwrap()[0].id
-    };
+    let entry = visit_with(&app, &format!("/{}", code), &[("user-agent", BROWSER)]).await;
+    let first = follow(&app, entry.location()).await;
+    let second = follow(&app, first.location()).await;
+    let (exit, path) = split_location(second.location());
+    assert_eq!(root_of(&exit), "exit1.com");
+    let board = get(&app, &exit, &path).await;
     // 发布页本身不计数
     assert_eq!(stats_now(&app).await.today.human, 0);
-    let before = board.body.len();
-    assert!(before > 0);
-    let click = visit_with(
-        &app,
-        &format!("/{}/t/{}", code, target_id),
-        &[("user-agent", BROWSER)],
-    )
-    .await;
+    let action = board
+        .body
+        .split_once("action=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(
+        send(&app, Method::POST, ENTRY_HOST, action).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let click = send(&app, Method::POST, &exit, action).await;
     assert_eq!(click.status, StatusCode::FOUND);
     assert_eq!(click.location(), format!("{}/ok", base));
-    // 点线路是一次跳转，计一次浏览
+    // 重试仍按原入口的访客计一次。
+    assert_eq!(
+        send(&app, Method::POST, &exit, action).await.location(),
+        click.location()
+    );
     assert_eq!(stats_now(&app).await.today.human, 1);
     stop.store(false, std::sync::atomic::Ordering::Relaxed);
 }

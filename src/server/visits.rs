@@ -4,7 +4,7 @@
 //! Entries expire; a visit only lasts as long as the browser needs to walk the chain.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rand::distributions::Alphanumeric;
@@ -18,10 +18,16 @@ pub const VISIT_TTL: Duration = Duration::from_secs(10 * 60);
 pub const MAX_VISITS: usize = 100_000;
 
 /// One hop of a planned visit: the hostname the browser must be on, and what to do there
-#[derive(Debug, Clone)]
-pub struct Hop {
+#[derive(Clone)]
+pub(super) struct Hop {
     pub hostname: String,
-    pub action: PageAction,
+    pub action: HopAction,
+}
+
+#[derive(Clone)]
+pub(super) enum HopAction {
+    Page(PageAction),
+    Board(Arc<super::selection::BoardPlan>),
 }
 
 struct Visit {
@@ -57,7 +63,7 @@ impl VisitStore {
     }
 
     /// Keep a planned visit under `token`. Returns false when the store is full.
-    pub fn insert(&self, token: String, hops: Vec<Hop>) -> bool {
+    pub(super) fn insert(&self, token: String, hops: Vec<Hop>) -> bool {
         let mut visits = self.lock();
         let now = Instant::now();
         if visits.len() >= self.max / 2 {
@@ -71,7 +77,7 @@ impl VisitStore {
     }
 
     /// The hop at `index` of a live visit
-    pub fn hop(&self, token: &str, index: usize) -> Option<Hop> {
+    pub(super) fn hop(&self, token: &str, index: usize) -> Option<Hop> {
         let visits = self.lock();
         let visit = visits.get(token)?;
         if visit.created.elapsed() >= self.ttl {
@@ -103,9 +109,9 @@ mod tests {
     fn hop(host: &str) -> Hop {
         Hop {
             hostname: host.to_string(),
-            action: PageAction::Redirect {
+            action: HopAction::Page(PageAction::Redirect {
                 next_url: "https://target.example/".to_string(),
-            },
+            }),
         }
     }
 

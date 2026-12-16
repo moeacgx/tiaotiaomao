@@ -3961,6 +3961,35 @@ textarea.form-control {
 .url-edit-modal [data-move=up] .icon,
 .url-edit-modal details[open] summary .icon { transform: rotate(180deg); }
 .url-edit-modal [data-options] { padding-top: 10px; }
+.target-field .target-domains {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+}
+.target-field .target-domains summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--mh-primary);
+  cursor: pointer;
+}
+.target-domains summary::-webkit-details-marker { display: none; }
+.target-domains[open] summary .icon { transform: rotate(180deg); }
+.target-domains .form-label { display: block; margin: 4px 0; }
+.target-hosts {
+  margin-top: 6px;
+  resize: vertical;
+  font-family: var(--tblr-font-monospace, monospace);
+  font-weight: 400;
+  line-height: 1.65;
+}
+@media (max-width: 555px) {
+  .target-field .target-domains summary { min-height: 44px; }
+  .target-field .target-hosts { font-size: 16px; }
+}
 .url-edit-modal .form-hint { color: var(--tblr-secondary); font-size: 12px; }
 .url-edit-modal :focus-visible { outline: 2px solid var(--mh-primary); outline-offset: 2px; }
 

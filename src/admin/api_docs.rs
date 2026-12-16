@@ -254,8 +254,8 @@ const P_TARGETS: Param = Param {
     location: "body",
     kind: "array",
     required: false,
-    description: "按顺序提交完整目标列表。每项必填 link，编辑时带目标 id。weight 默认 100，enabled 默认 true。vpn_required 表示向中国大陆访客显示 VPN 提醒，新增默认 false，更新省略时沿用原值。省略 targets 保留原列表",
-    example: r#"[{"link":"https://a.example.com","weight":100,"enabled":true,"vpn_required":true}]"#,
+    description: "按顺序提交完整目标列表。每项必填 link，编辑时带目标 id。mirrors 按顺序填写备用主机名，主域名来自 link，传空数组清空备用。weight 默认 100，enabled 默认 true。vpn_required 表示向中国大陆访客显示 VPN 提醒，新增默认 false。已有目标省略这些设置时沿用原值。省略 targets 保留原列表",
+    example: r#"[{"link":"https://a.example.com","mirrors":["b.example.net"],"weight":100,"enabled":true,"vpn_required":true}]"#,
     values: &[],
 };
 
@@ -340,7 +340,7 @@ const URL_OBJECT: &str = r#"{
   "transit_page_override": "follow",
   "exit_page_override": "follow",
   "categories": [{"id": 1, "name": "活动"}],
-  "targets": [{"id": 3, "link": "https://example.com/spring", "weight": 100, "enabled": true, "vpn_required": false, "sort_order": 0}],
+  "targets": [{"id": 3, "link": "https://example.com/spring", "mirrors": [], "weight": 100, "enabled": true, "vpn_required": false, "sort_order": 0}],
   "target_mode": "single",
   "open_mode": "direct",
   "prefix_length": 5
