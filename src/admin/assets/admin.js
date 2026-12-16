@@ -1201,6 +1201,53 @@
         }, function (err) { input.disabled = false; fail(err); });
       });
     });
+
+    var form = $('#vpn-purchase-form');
+    if (!form) { return; }
+    var address = $('#vpn-purchase-url', form);
+    var save = $('button[type="submit"]', form);
+    var clear = $('button[type="button"]', form);
+    var message = $('#vpn-purchase-message', form);
+    function feedback(text, error) {
+      message.textContent = text;
+      message.className = error ? 'form-feedback' : 'form-hint';
+      address.classList.toggle('is-invalid', !!error);
+      address.setAttribute('aria-invalid', String(!!error));
+    }
+    function edited() {
+      feedback(address.value.trim() ? '点「保存设置」后更新所有 VPN 提醒页。' : '点「保存设置」后隐藏「获取 VPN」按钮。');
+    }
+    address.addEventListener('input', edited);
+    clear.addEventListener('click', function () {
+      address.value = '';
+      edited();
+      address.focus();
+    });
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (save.disabled) { return; }
+      var value = address.value.trim();
+      busy(save, true);
+      clear.disabled = true;
+      address.readOnly = true;
+      api('PUT', '/admin/api/switches', { vpn_purchase_url: value }).then(function (res) {
+        if (!res || res.vpn_purchase_url !== value) {
+          throw new Error('无法确认保存结果，请刷新页面核对 VPN 购买链接。');
+        }
+        address.value = res.vpn_purchase_url;
+        feedback(value ? '已保存，所有 VPN 提醒页共用此链接。' : '已保存，所有 VPN 提醒页已隐藏「获取 VPN」按钮。');
+      }).catch(function (err) {
+        feedback(err.message, true);
+        address.focus();
+      }).finally(function () {
+        busy(save, false);
+        clear.disabled = false;
+        address.readOnly = false;
+      });
+    });
+    address.disabled = false;
+    save.disabled = false;
+    clear.disabled = false;
   }
 
   // ---------- 拨测监测页 ----------

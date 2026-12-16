@@ -51,20 +51,38 @@ fn shell(title: &str, body: &str, script: &str) -> String {
     )
 }
 
-/// 确认页只提交当前访问的相对路径，不把外部地址交给浏览器预加载。
-pub fn vpn_warning(domain: &str, action: &str, board_url: Option<&str>) -> String {
+/// 购买链接独立打开，确认表单只提交当前访问的相对路径。
+pub fn vpn_warning(
+    domain: &str,
+    action: &str,
+    board_url: Option<&str>,
+    purchase_url: Option<&str>,
+) -> String {
+    let purchase = purchase_url
+        .map(|url| {
+            format!(
+                r#"<a class="purchase" href="{}" target="_blank" rel="noopener noreferrer" aria-label="获取 VPN（新标签页打开）">获取 VPN <span aria-hidden="true">↗</span></a>"#,
+                escape_html(url)
+            )
+        })
+        .unwrap_or_default();
     let back = board_url
         .map(|url| format!(r#"<p><a href="{}">返回选线路</a></p>"#, escape_html(url)))
         .unwrap_or_default();
     let body = format!(
         r#"<style>
-main{{max-width:26rem;overflow-wrap:anywhere;line-height:1.6}}
+main{{min-width:0;max-width:26rem;overflow-wrap:anywhere;line-height:1.6}}
 .notice{{display:inline-grid;place-items:center;width:2.5rem;height:2.5rem;border-radius:50%;background:#fff0ce;color:#854800;font-size:1.5rem;font-weight:700}}
-button{{margin:1rem 0 .5rem;padding:.75rem 2rem;background:#2563eb;color:#fff;border:0;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}}
+.actions{{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:1rem 0 .5rem}}
+.purchase,.purchase + form{{flex:1 1 140px}}
+button,.purchase{{box-sizing:border-box;display:block;min-height:44px;padding:.75rem 1rem;border:1px solid #2563eb;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}}
+button{{width:100%;padding-inline:2rem;background:#2563eb;color:#fff}}
+.purchase{{background:#fff;color:#1d4ed8;text-decoration:none}}.purchase:hover{{background:#eff6ff}}
+@media(max-width:420px){{.purchase,.purchase + form{{flex-basis:100%}}}}
 button:hover{{background:#1d4ed8}}button:focus-visible,a:focus-visible{{outline:3px solid #1d4ed8;outline-offset:4px}}
 </style><main><span class="notice" aria-hidden="true">!</span><h1>访问前提醒</h1>
 <strong dir="ltr">{domain}</strong><p>该站点无国内直连域名，可能需要 VPN 才能访问。</p>
-<form method="post" action="{action}"><button type="submit">继续访问</button></form>{back}</main>"#,
+<div class="actions">{purchase}<form method="post" action="{action}"><button type="submit">继续访问</button></form></div>{back}</main>"#,
         domain = escape_html(domain),
         action = escape_html(action),
     );

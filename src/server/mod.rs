@@ -261,9 +261,9 @@ async fn public_handler(
     }
 
     let reply = match segments.as_slice() {
-        [HOP_PREFIX, token, index] => hop_visit(&state.visits, &host, token, index, false),
+        [HOP_PREFIX, token, index] => hop_visit(&state, &host, token, index, false).await,
         [HOP_PREFIX, token, index, "continue"] if confirm => {
-            hop_visit(&state.visits, &host, token, index, true)
+            hop_visit(&state, &host, token, index, true).await
         }
         [code] => entry_request(&state, &host, code, None, &headers, peer.map(|c| c.0)).await,
         // 发布页上点了一条线路：`/短码/t/编号`
@@ -569,6 +569,8 @@ async fn plan_jump(
         }
     };
 
+    // 入口直接显示提醒时会重新读取全局购买链接，先释放规划时的存储锁。
+    drop(storage);
     let mut hostnames: Vec<&str> = results
         .iter()
         .filter_map(|r| match r {
@@ -646,7 +648,7 @@ async fn plan_jump(
         );
     }
     let reply = if at_entry {
-        hop_visit(&state.visits, &snapshot.entry_host, &token, "0", false)
+        hop_visit(state, &snapshot.entry_host, &token, "0", false).await
     } else {
         Reply::Redirect(first_url)
     };
@@ -761,7 +763,13 @@ fn internal_error() -> Reply {
 }
 
 /// One hop of a planned visit: `/_hop/<token>/<n>` at the hostname planned for hop `n`
-fn hop_visit(visits: &VisitStore, host: &str, token: &str, index: &str, confirm: bool) -> Reply {
+async fn hop_visit(
+    state: &PublicState,
+    host: &str,
+    token: &str,
+    index: &str,
+    confirm: bool,
+) -> Reply {
     let expired = || {
         Reply::error(
             StatusCode::NOT_FOUND,
@@ -772,7 +780,7 @@ fn hop_visit(visits: &VisitStore, host: &str, token: &str, index: &str, confirm:
     let Ok(index) = index.parse::<usize>() else {
         return Reply::not_found();
     };
-    let Some(hop) = visits.hop(token, index) else {
+    let Some(hop) = state.visits.hop(token, index) else {
         return expired();
     };
     // a hop only answers on the hostname that was drawn for it
@@ -802,9 +810,16 @@ fn hop_visit(visits: &VisitStore, host: &str, token: &str, index: &str, confirm:
                 return invalid_target();
             };
             let action = format!("/{HOP_PREFIX}/{token}/{index}/continue");
+            let purchase = match state.storage.lock().await.get_vpn_purchase_url() {
+                Ok(url) => Some(url).filter(|url| crate::admin::valid_vpn_purchase_url(url)),
+                Err(e) => {
+                    tracing::warn!("读取 VPN 购买链接失败，隐藏购买按钮：{}", e);
+                    None
+                }
+            };
             Reply::Html(
                 StatusCode::OK,
-                html::vpn_warning(domain, &action, board_url.as_deref()),
+                html::vpn_warning(domain, &action, board_url.as_deref(), purchase.as_deref()),
             )
         }
         _ if confirm => Reply::not_found(),

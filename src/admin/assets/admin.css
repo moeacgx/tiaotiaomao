@@ -693,6 +693,28 @@ textarea.form-control {
   box-shadow: 0 0 0 3px var(--mh-primary-tint);
 }
 
+.vpn-purchase-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vpn-purchase-controls .form-control {
+  flex: 1 1 206px;
+  min-width: 0;
+  font-size: 16px;
+}
+.vpn-purchase-controls > * {
+  min-height: 44px;
+}
+.vpn-purchase-controls > :focus-visible {
+  outline: 2px solid var(--mh-primary);
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .vpn-purchase-controls .form-control { flex-basis: 100%; }
+  .vpn-purchase-controls .btn { flex: 1; }
+}
+
 /* 开关行 */
 .switch-row {
   display: flex;

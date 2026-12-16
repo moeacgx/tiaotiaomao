@@ -102,6 +102,31 @@ pub fn name(input: &str, what: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+/// 先核对原文，防止 URL 解析器自动补斜杠或丢弃空账号。解析结果只用于校验。
+pub(crate) fn valid_vpn_purchase_url(value: &str) -> bool {
+    let Some(rest) = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.ends_with(':')
+        || value.contains(['\\', '"', '<', '>'])
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    url.domain().is_some_and(|domain| {
+        domain.len() <= 253 && domain.contains('.') && domain.split('.').all(is_label)
+    })
+}
+
 /// A target link: http or https with a host
 pub fn target_link(input: &str) -> Result<String, String> {
     let value = input.trim();

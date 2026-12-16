@@ -32,6 +32,7 @@ pub use auth::AdminAuth;
 pub use auth::Credentials;
 pub use routes::create_admin_router;
 pub use session_store::SqliteSessionStore;
+pub(crate) use validate::valid_vpn_purchase_url;
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
