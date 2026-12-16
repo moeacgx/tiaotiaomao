@@ -196,6 +196,23 @@ impl Storage {
         self.sync_first_link(url_id)
     }
 
+    /// 批量替换只写命中的链接，保留线路编号、次序、权重和所有标记。
+    pub(crate) fn set_target_link(
+        &self,
+        url_id: i64,
+        target_id: i64,
+        link: &str,
+    ) -> StorageResult<()> {
+        let updated = self.conn.execute(
+            "UPDATE url_targets SET link = ?3 WHERE url_id = ?1 AND id = ?2",
+            (url_id, target_id, link),
+        )?;
+        if updated == 0 {
+            return Err(StorageError::TargetNotFound(target_id));
+        }
+        Ok(())
+    }
+
     /// `urls.link` follows the first target, so code that still reads it sees a real target
     pub fn sync_first_link(&self, url_id: i64) -> StorageResult<()> {
         let first: Option<String> = self

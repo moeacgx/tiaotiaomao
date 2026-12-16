@@ -50,14 +50,16 @@
   } catch (e) { /* 忽略 */ }
 
   // ---------- 请求 ----------
-  function api(method, url, body) {
+  function api(method, url, body, signal) {
     var options = { method: method, headers: {}, credentials: 'same-origin' };
+    if (signal) { options.signal = signal; }
     if (body !== undefined) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
     }
     return fetch(url, options).then(function (res) {
       return res.json().catch(function () { return null; }).then(function (data) {
+        if (signal && signal.aborted) { throw new Error('请求已取消'); }
         if (res.status === 401) {
           location.href = '/admin/login';
           throw new Error('登录已过期，请重新登录');
@@ -798,13 +800,55 @@
   }
 
   // ---------- 短链页 ----------
-  function initUrls() {
+  function initUrls(openEditor) {
     var filter = $('#category-filter');
-    if (filter) {
-      filter.addEventListener('change', function () {
-        location.href = '/admin/urls' + (filter.value ? '?category=' + encodeURIComponent(filter.value) : '');
-      });
+    if (!filter) { return; }
+    filter.addEventListener('change', function () {
+      clearSelection();
+      location.href = '/admin/urls' + (filter.value ? '?category=' + encodeURIComponent(filter.value) : '');
+    });
+    var selected = new Set();
+    var all = $('#urls-all');
+    if (!all) { return; }
+    var edit = $('#urls-edit');
+    var clear = $('#urls-clear');
+    var checks = $$('.url-check input[value]');
+    var visible = new Set();
+
+    function sync() {
+      checks.forEach(function (check) { check.checked = selected.has(check.value); });
+      all.disabled = !visible.size;
+      all.checked = selected.size > 0 && selected.size === visible.size;
+      all.indeterminate = selected.size > 0 && !all.checked;
+      $('#urls-selected').textContent = '已选 ' + selected.size + ' 条';
+      edit.disabled = clear.disabled = !selected.size;
     }
+    function clearSelection() {
+      selected.clear();
+      if (all) { sync(); }
+    }
+    $('.url-list-card').addEventListener('change', function (event) {
+      var check = event.target;
+      if (check === all) {
+        selected = all.checked ? new Set(visible) : new Set();
+      } else if (check.matches('.url-check input') && visible.has(check.value)) {
+        if (check.checked) { selected.add(check.value); } else { selected.delete(check.value); }
+      } else { return; }
+      sync();
+    });
+    clear.addEventListener('click', function () {
+      clearSelection();
+      all.focus();
+    });
+    edit.addEventListener('click', function () {
+      var ids = Array.from(visible).filter(function (id) { return selected.has(id); }).map(Number);
+      if (ids.length) { initUrlBatch(openEditor(edit, location.href), ids, filter.options); }
+    });
+    initUrlSearch(function (shown) {
+      visible = shown;
+      selected.forEach(function (id) { if (!shown.has(id)) { selected.delete(id); } });
+      sync();
+    });
   }
 
   // ---------- 短链页：搜索 ----------
@@ -820,29 +864,378 @@
     });
   }
 
-  function initUrlSearch() {
+  function initUrlSearch(onFilter) {
     var input = $('#url-search');
     if (!input) { return; }
     // 宽屏是表格行，窄屏是卡片；两套结构同时存在，只有一套可见
     var rows = $$('tr[data-id], .url-card[data-id]');
     var count = $('#url-count');
-    var total = {};
-    rows.forEach(function (row) { total[row.dataset.id] = true; });
-    var totalCount = Object.keys(total).length;
+    var totalCount = new Set(rows.map(function (row) { return row.dataset.id; })).size;
     function apply() {
-      var shown = {};
+      var shown = new Set();
       rows.forEach(function (row) {
         var ok = urlMatch(row.dataset, input.value);
         row.hidden = !ok;
-        if (ok) { shown[row.dataset.id] = true; }
+        if (ok) { shown.add(row.dataset.id); }
       });
-      var shownCount = Object.keys(shown).length;
+      onFilter(shown);
       if (count) {
-        count.textContent = (input.value.trim() === '' ? '' : '匹配 ' + shownCount + ' 条 / ') + '共 ' + totalCount + ' 条';
+        count.textContent = (input.value.trim() === '' ? '' : '匹配 ' + shown.size + ' 条 / ') + '共 ' + totalCount + ' 条';
       }
     }
+    input.value = new URLSearchParams(location.search).get('q') || input.value;
     input.addEventListener('input', apply);
     apply();
+  }
+
+  // 单条与批量共用原列表。只在打开时挂载独立草稿，取消同步销毁草稿并恢复原节点。
+  function initUrlEditors() {
+    var content = $('.app-content');
+    var heading = $('.page-head h1', content);
+    var title = heading.textContent;
+    var source = location.href;
+    var scrollMode = history.scrollRestoration;
+    var active = null;
+    var reuseEntry = false;
+
+    function restore() {
+      var editor = active;
+      active = null;
+      editor.controller.abort();
+      editor.view.remove();
+      content.classList.remove('editing-url');
+      heading.textContent = title;
+      history.scrollRestoration = scrollMode;
+      var opener = editor.opener;
+      if (!opener.getClientRects().length) {
+        // 在编辑期间跨过桌面与卡片断点，聚焦另一套布局中同一条记录。
+        opener = $$('a[href$="/edit"]', content).find(function (link) {
+          return link.href === editor.opener.href && link.getClientRects().length;
+        }) || $('#url-search');
+      }
+      if (opener) { opener.focus({ preventScroll: true }); }
+      window.scrollTo({ top: editor.top, left: editor.left, behavior: 'instant' });
+    }
+
+    function openEditor(opener, href) {
+      var view = document.createElement('div');
+      view.className = 'url-editor';
+      var editor = {
+        view: view, opener: opener, top: window.scrollY, left: window.scrollX,
+        controller: new AbortController(), saving: false,
+        finish: function (message) {
+          if (active !== editor) { return; }
+          flash(message);
+          var url = new URL(source);
+          var search = $('#url-search');
+          if (search) {
+            if (search.value) { url.searchParams.set('q', search.value); }
+            else { url.searchParams.delete('q'); }
+          }
+          url.hash = '';
+          location.replace(url.href);
+        }
+      };
+      active = editor;
+      history.scrollRestoration = 'manual';
+      // 显式取消把当前记录改回列表。再次编辑复用它，避免历史里堆积编辑页。
+      if (reuseEntry) { history.replaceState({ urlEditor: true }, '', href); }
+      else { history.pushState({ urlEditor: true }, '', href); }
+      content.classList.add('editing-url');
+      content.append(view);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      view.addEventListener('click', function (event) {
+        if (!event.target.closest('[data-url-cancel]')) { return; }
+        event.preventDefault();
+        if (editor.saving) { return; }
+        history.replaceState(null, '', source);
+        reuseEntry = true;
+        restore();
+      });
+      return editor;
+    }
+
+    window.addEventListener('popstate', function (event) {
+      reuseEntry = false;
+      if (active) {
+        if (active.saving) {
+          history.pushState({ urlEditor: true }, '', active.opener.href || source);
+          return;
+        }
+        restore();
+      } else if (event.state && event.state.urlEditor) {
+        // 后退已丢弃草稿，前进也只恢复列表地址。
+        history.replaceState(null, '', source);
+        reuseEntry = true;
+      }
+    });
+    content.addEventListener('click', function (event) {
+      var link = event.target.closest('a[href^="/admin/urls/"][href$="/edit"]');
+      if (!link || active || event.defaultPrevented || event.button !== 0 ||
+          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { return; }
+      event.preventDefault();
+      var editor = openEditor(link, link.href);
+      heading.textContent = '编辑短链';
+      var view = editor.view;
+      view.innerHTML = '<div class="page-toolbar"><span role="status">正在读取短链…</span>' +
+        '<button type="button" class="btn btn-ghost ms-auto" data-url-cancel>返回列表</button></div>';
+      $('button', view).focus({ preventScroll: true });
+      fetch(link.href, { mode: 'same-origin', cache: 'no-store', signal: editor.controller.signal })
+        .then(function (response) {
+          if (response.redirected || !response.ok) { throw new Error('读取短链失败，请返回列表刷新后重试'); }
+          return response.text();
+        }).then(function (html) {
+          if (active !== editor) { return; }
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          var form = $('#url-form', doc);
+          if (!form || link.pathname !== '/admin/urls/' + form.dataset.id + '/edit') {
+            throw new Error('短链信息已变化，请返回列表刷新后重试');
+          }
+          view.replaceChildren(...$$('.app-content > :not(.page-head)', doc));
+          initUrlForm(editor);
+          initTooltips(view, editor.controller.signal);
+          $('#u-name', view).focus({ preventScroll: true });
+        }).catch(function (error) {
+          if (active !== editor) { return; }
+          var status = $('[role=status]', view);
+          if (status) { status.textContent = '读取短链失败，请返回列表刷新后重试'; }
+          else { fail(error); }
+        });
+    });
+    return openEditor;
+  }
+
+  // 预览中的名称、分类、地址和高亮片段都按纯文本插入。
+  function batchNode(tag, text, style) {
+    var node = document.createElement(tag);
+    node.textContent = text;
+    if (style) { node.className = style; }
+    return node;
+  }
+
+  function drawBatchChanges(container, changes, rule, total) {
+    var lines = 0;
+    var matches = 0;
+    var fragment = document.createDocumentFragment();
+    function address(label, parts, match, style) {
+      var row = batchNode('div', '', 'batch-value ' + style);
+      var code = document.createElement('code');
+      parts.forEach(function (part, index) {
+        if (index) { code.append(batchNode('mark', match)); }
+        code.append(part);
+      });
+      row.append(batchNode('span', label), code);
+      return row;
+    }
+    function categories(label, list, other, style) {
+      var row = batchNode('div', '', 'batch-value ' + style);
+      var values = batchNode('div', list.length ? '' : '未分类');
+      var retained = new Set(other.map(function (item) { return item.id; }));
+      list.forEach(function (item, index) {
+        if (index) { values.append('、'); }
+        values.append(batchNode(retained.has(item.id) ? 'span' : 'mark', item.name));
+      });
+      row.append(batchNode('span', label), values);
+      return row;
+    }
+    changes.forEach(function (item) {
+      var diff = item.difference;
+      function detail(suffix) {
+        var row = batchNode('div', '', 'batch-change');
+        var code = item.code ? ' /' + item.code : '';
+        row.append(batchNode('strong', item.name), batchNode('span', ' #' + item.id + code + suffix));
+        fragment.append(row);
+        return row;
+      }
+      if (rule.kind === 'categories') {
+        detail('').append(categories('原分类', diff.before, diff.after, 'before'),
+          categories('新分类', diff.after, diff.before, 'after'));
+        return;
+      }
+      diff.lines.forEach(function (line) {
+        var parts = line.before.split(rule.find);
+        if (parts.join(rule.replacement) !== line.after) { throw new Error('预览已变化，请重新预览'); }
+        matches += parts.length - 1;
+        lines++;
+        detail(' · 线路 ' + line.number).append(address('原址', parts, rule.find, 'before'),
+          address('新址', parts, rule.replacement, 'after'));
+      });
+    });
+    container.replaceChildren(fragment);
+    var counts = rule.kind === 'targets' ? ' · ' + lines + ' 条线路 · ' + matches + ' 处匹配' : '';
+    return changes.length + ' 条短链' + counts + ' · 跳过 ' + (total - changes.length) + ' 条短链';
+  }
+
+  function initUrlBatch(editor, ids, categories) {
+    var root = editor.view;
+    var steps = $('.url-list-card .batch-steps').cloneNode(true);
+    root.append(steps);
+    root.append($('#url-batch-template').content.cloneNode(true));
+    $('#batch-selection', root).textContent = '已选 ' + ids.length + ' 条短链';
+    $('#batch-title', root).focus({ preventScroll: true });
+    var options = $('#batch-options', root);
+    var operation = $('#batch-operation', root);
+    var choices = $('#batch-choices', root);
+    var find = $('#batch-find', root);
+    var replace = $('#batch-replace', root);
+    var hint = $('#batch-hint', root);
+    var summary = $('#batch-summary', root);
+    var issues = $('#batch-issues', root);
+    var changes = $('#batch-changes', root);
+    var retry = $('#batch-retry', root);
+    var apply = $('#batch-apply', root);
+    var drafts = { keyword: ['', ''], exact: ['', ''] };
+    var match = 'keyword';
+    var confirmation = null;
+    var timer, pending;
+    function step(index) {
+      $('[aria-current]', steps).removeAttribute('aria-current');
+      steps.children[index].setAttribute('aria-current', 'step');
+    }
+    var hints = {
+      add: '保留原分类，已属于所选分类的短链会自动跳过。',
+      remove: '只移出勾选的分类，其余分类保留。',
+      replace: '每条选中短链的原分类都会替换为本次选择。',
+      empty: '移除所选短链的全部分类，短链仍可使用。'
+    };
+    Array.from(categories).forEach(function (option) {
+      if (!option.value) { return; }
+      var label = batchNode('label', option.textContent);
+      var check = document.createElement('input');
+      check.type = 'checkbox';
+      check.className = 'form-check-input';
+      check.value = option.value;
+      label.prepend(check);
+      choices.append(label);
+    });
+    if (!choices.children.length) { choices.textContent = '还没有分类，请先到分类页新建。'; }
+
+    function readRule() {
+      if (!$('#batch-categories', root).hidden) {
+        var empty = operation.value === 'empty';
+        $('#batch-picker', root).hidden = empty;
+        hint.textContent = hints[operation.value];
+        var picked = empty ? [] : $$('input:checked', choices).map(function (c) { return Number(c.value); });
+        if (!empty && !picked.length) { summary.textContent = '请选择分类'; return; }
+        return { kind: 'categories', operation: operation.value, picked: picked };
+      }
+      var exact = match === 'exact';
+      hint.textContent = exact ? '手动输入两条完整网址。原网址须逐字相同，包括路径、参数和片段。' :
+        '按原文区分大小写，替换网址中每一处匹配。可输入域名、路径或参数。';
+      if (!find.value.trim() || !replace.value.trim()) {
+        summary.textContent = exact ? '请填写原网址和新网址' : '请填写查找内容和替换内容';
+        return;
+      }
+      if (find.value === replace.value) { issues.textContent = '两项内容相同，请修改替换内容'; return; }
+      if (exact) {
+        [find, replace].forEach(function (input) {
+          var error = targetLinkError(input.value);
+          if (error) {
+            input.setAttribute('aria-invalid', 'true');
+            issues.textContent = error;
+          }
+        });
+        if (issues.textContent) { return; }
+      }
+      return { kind: 'targets', exact: exact, find: find.value, replacement: replace.value };
+    }
+
+    function stopPreview() {
+      step(1);
+      clearTimeout(timer);
+      if (pending) { pending.abort(); }
+      confirmation = null;
+      apply.disabled = true;
+      apply.textContent = '应用修改';
+    }
+    editor.controller.signal.addEventListener('abort', stopPreview);
+
+    function preview() {
+      stopPreview();
+      changes.replaceChildren();
+      issues.textContent = summary.textContent = '';
+      retry.hidden = true;
+      find.removeAttribute('aria-invalid');
+      replace.removeAttribute('aria-invalid');
+      var rule = readRule();
+      if (!rule) { return; }
+      summary.textContent = '正在核对变更…';
+      timer = setTimeout(function () {
+        pending = new AbortController();
+        var signal = pending.signal;
+        api('POST', '/admin/api/urls/batch/preview', { ids: ids, rule: rule }, signal).then(function (result) {
+          if (signal.aborted) { return; }
+          summary.textContent = drawBatchChanges(changes, result.changes, rule, ids.length);
+          issues.textContent = result.issues.join('\n');
+          if (!result.token || !result.changes.length || result.issues.length) { return; }
+          var affected = result.changes.map(function (item) { return item.id; });
+          confirmation = { batch: { ids: affected, rule: rule }, token: result.token };
+          step(2);
+          apply.textContent = '应用到 ' + affected.length + ' 条短链';
+          apply.disabled = false;
+        }).catch(function (error) {
+          if (signal.aborted) { return; }
+          summary.textContent = '';
+          issues.textContent = error.message;
+          retry.hidden = false;
+        });
+      }, rule.kind === 'targets' ? 180 : 0);
+    }
+
+    function setMatch(next) {
+      drafts[match] = [find.value, replace.value];
+      match = next;
+      var exact = match === 'exact';
+      $('label[for=batch-find]', root).textContent = exact ? '原目标网址' : '查找关键词';
+      $('label[for=batch-replace]', root).textContent = exact ? '新目标网址' : '替换为';
+      find.placeholder = exact ? 'https://docs.example/start' : '例如 docs.example';
+      replace.placeholder = exact ? 'https://new.example/welcome' : '例如 new.example';
+      find.value = drafts[match][0];
+      replace.value = drafts[match][1];
+      preview();
+    }
+    var tabs = $$('.batch-tabs button', root);
+    tabs.forEach(function (button) {
+      button.addEventListener('click', function () {
+        tabs.forEach(function (tab) {
+          tab.setAttribute('aria-pressed', String(tab === button));
+          $('#' + tab.getAttribute('aria-controls'), root).hidden = tab !== button;
+        });
+        preview();
+      });
+    });
+    $('#batch-categories', root).addEventListener('change', preview);
+    $$('input[name=batch-match]', root).forEach(function (radio) {
+      radio.addEventListener('change', function () { setMatch(radio.value); });
+    });
+    find.addEventListener('input', preview);
+    replace.addEventListener('input', preview);
+    retry.addEventListener('click', preview);
+    setMatch('keyword');
+
+    function saving(on) {
+      editor.saving = options.disabled = on;
+      $$('[data-url-cancel]', root).forEach(function (button) { button.disabled = on; });
+      busy(apply, on);
+    }
+    apply.addEventListener('click', function () {
+      if (!confirmation || editor.saving) { return; }
+      if (JSON.stringify(readRule()) !== JSON.stringify(confirmation.batch.rule)) { preview(); return; }
+      saving(true);
+      step(3);
+      api('POST', '/admin/api/urls/batch/apply', confirmation).then(function (result) {
+        if (!result || result.updated !== confirmation.batch.ids.length) {
+          throw new Error('无法确认保存结果，请刷新列表核对');
+        }
+        editor.finish('已更新 ' + result.updated + ' 条短链，跳过 ' + (ids.length - result.updated) + ' 条。');
+      }).catch(function (error) {
+        saving(false);
+        stopPreview();
+        issues.textContent = error.uncertain ? '无法确认保存结果，请刷新列表核对' : error.message;
+        retry.hidden = !!error.uncertain;
+        issues.focus();
+      });
+    });
   }
 
   // ---------- 目标网址：校验与判定 ----------
@@ -1081,15 +1474,24 @@
     });
   }
 
-  function initUrlForm() {
+  function initUrlForm(editor) {
     var form = $('#url-form');
     if (!form) { return; }
     var block = $('#targets-block', form);
     initTargetRows(block);
     refreshPrefixOption(block);
     var id = form.dataset.id;
+    var cancel = $('[data-url-cancel]', form);
+    var button = $('button[type=submit]', form);
+    if (!editor && id) {
+      cancel.addEventListener('click', function (event) {
+        event.preventDefault();
+        if (!button.disabled) { location.replace('/admin/urls'); }
+      });
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (button.disabled) { return; }
       clearErrors(form);
       var name = form.elements.name.value.trim();
       var layersText = form.elements.transit_layers.value.trim();
@@ -1133,12 +1535,21 @@
         open_mode: form.elements.open_mode.value,
         prefix_length: prefixLength
       };
-      var button = $('button[type=submit]', form);
       busy(button, true);
+      if (editor) { editor.saving = true; }
+      cancel.setAttribute('aria-disabled', 'true');
       api(id ? 'PUT' : 'POST', id ? '/admin/api/urls/' + id : '/admin/api/urls', body).then(function (res) {
-        flash((id ? '已保存修改' : '已创建短链') + '，访问地址：' + res.short_url + (res.entry_pooled ? '' : '（请先在域名池完成入口域名的接入验证）'));
-        location.href = '/admin/urls';
-      }, function (err) { busy(button, false); fail(err); });
+        var message = (id ? '已保存修改' : '已创建短链') + '，访问地址：' + res.short_url + (res.entry_pooled ? '' : '（请先在域名池完成入口域名的接入验证）');
+        if (editor) { editor.finish(message); return; }
+        flash(message);
+        if (id) { location.replace('/admin/urls'); }
+        else { location.href = '/admin/urls'; }
+      }).catch(function (err) {
+        if (editor) { editor.saving = false; }
+        cancel.removeAttribute('aria-disabled');
+        busy(button, false);
+        fail(err);
+      });
     });
   }
 
@@ -2551,13 +2962,14 @@
   // ---------- Tooltip ----------
   // 用 Tabler 自带的 tooltip（bootstrap.Tooltip）说明图标含义。鼠标悬停和键盘聚焦都显示，
   // 不依赖原生 title 弹窗。
-  function initTooltips() {
+  function initTooltips(root, signal) {
     var Tooltip = (window.tabler && window.tabler.Tooltip) || (window.bootstrap && window.bootstrap.Tooltip);
     if (!Tooltip) { return; }
-    $$('[data-bs-toggle="tooltip"]').forEach(function (el) {
+    $$('[data-bs-toggle="tooltip"]', root).forEach(function (el) {
       if (Tooltip.getInstance && Tooltip.getInstance(el)) { return; }
       // 窄屏卡片里的链路图标带 data-bs-trigger，触屏点一下也能看到说明
-      new Tooltip(el, { trigger: el.dataset.bsTrigger || 'hover focus' });
+      var tooltip = new Tooltip(el, { trigger: el.dataset.bsTrigger || 'hover focus' });
+      if (signal) { signal.addEventListener('abort', function () { tooltip.dispose(); }); }
     });
   }
 
@@ -2574,7 +2986,6 @@
   var inits = {
     account: initAccount,
     domains: initDomains,
-    urls: function () { initUrls(); initUrlSearch(); },
     categories: function () { if ($('#category-form')) { initCategories(); } },
     monitor: initMonitor,
     stats: initStats,
@@ -2584,6 +2995,10 @@
     'api-docs': initApiDocs
   };
   if (inits[page]) { inits[page](); }
+  if (['urls', 'categories', 'targets'].includes(page) && !$('#url-form')) {
+    var openEditor = initUrlEditors();
+    if (page === 'urls') { initUrls(openEditor); }
+  }
   if ($('#url-form')) { initUrlForm(); }
   if (page === 'switches') { initSwitches(); }
   if (page === 'plugins') { pluginInitCards(); }

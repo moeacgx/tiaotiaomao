@@ -25,6 +25,7 @@ mod templates;
 #[cfg(test)]
 mod tests;
 mod update_api;
+mod url_batch;
 mod validate;
 
 pub use auth::AdminAuth;

@@ -1,0 +1,76 @@
+<ol class="batch-steps" aria-label="批量修改流程">
+  <li aria-current="step">勾选短链</li>
+  <li>批量编辑</li>
+  <li>核对变更</li>
+  <li>应用修改</li>
+</ol>
+<div class="card-header url-selection">
+  <label class="url-check"><input type="checkbox" class="form-check-input" id="urls-all" autocomplete="off">全选本页</label>
+  <strong id="urls-selected" role="status">已选 0 条</strong>
+  <button type="button" class="btn btn-link ms-auto" id="urls-clear" disabled>取消选择</button>
+  <button type="button" class="btn btn-primary" id="urls-edit" disabled>批量编辑</button>
+</div>
+<template id="url-batch-template">
+  <section class="card url-batch" aria-labelledby="batch-title">
+    <div class="card-header">
+      <h2 class="card-title" id="batch-title" tabindex="-1">批量编辑</h2>
+      <span id="batch-selection"></span>
+      <button type="button" class="btn btn-link ms-auto" data-url-cancel>返回列表</button>
+    </div>
+    <div class="card-body">
+      <fieldset id="batch-options">
+        <legend class="visually-hidden">编辑内容</legend>
+        <div class="batch-tabs mb-3">
+          <button type="button" class="btn" aria-pressed="true" aria-controls="batch-categories">修改分类</button>
+          <button type="button" class="btn" aria-pressed="false" aria-controls="batch-targets">替换目标网址</button>
+        </div>
+        <div class="form-grid" id="batch-categories">
+          <div>
+            <label class="form-label" for="batch-operation">操作</label>
+            <select class="form-select" id="batch-operation">
+              <option value="add">添加分类</option>
+              <option value="remove">移出分类</option>
+              <option value="replace">替换所有分类</option>
+              <option value="empty">清空分类</option>
+            </select>
+          </div>
+          <fieldset id="batch-picker">
+            <legend class="form-label">选择分类</legend>
+            <div class="batch-choices" id="batch-choices"></div>
+          </fieldset>
+        </div>
+        <div id="batch-targets" hidden>
+          <fieldset class="mb-2">
+            <legend class="form-label">替换方式</legend>
+            <div class="batch-choices">
+              <label><input type="radio" class="form-check-input" name="batch-match" value="exact">完整替换</label>
+              <label><input type="radio" class="form-check-input" name="batch-match" value="keyword" checked>关键词替换</label>
+            </div>
+          </fieldset>
+          <div class="form-grid">
+            <div>
+              <label class="form-label" for="batch-find">查找关键词</label>
+              <input type="text" id="batch-find" class="form-control" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="batch-hint batch-issues">
+            </div>
+            <div>
+              <label class="form-label" for="batch-replace">替换为</label>
+              <input type="text" id="batch-replace" class="form-control" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="batch-hint batch-issues">
+            </div>
+          </div>
+        </div>
+        <p class="form-hint" id="batch-hint"></p>
+      </fieldset>
+      <div class="batch-preview">
+        <strong>变更预览</strong>
+        <span id="batch-summary" role="status"></span>
+        <div id="batch-issues" role="alert" tabindex="-1"></div>
+        <button type="button" class="btn btn-ghost" id="batch-retry" hidden>重新预览</button>
+        <div id="batch-changes"></div>
+      </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap gap-2 justify-content-end">
+      <button type="button" class="btn btn-ghost" data-url-cancel>取消</button>
+      <button type="button" class="btn btn-primary" id="batch-apply" disabled>应用修改</button>
+    </div>
+  </section>
+</template>
