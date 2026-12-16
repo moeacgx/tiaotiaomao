@@ -22,13 +22,13 @@ proxy_set_header X-Real-IP $remote_addr;
 
 ## 版本和命令行
 
-当前版本 1.4.0。程序里的版本号从 `Cargo.toml` 的 `version` 读取。
+当前准备发布的版本是 1.5.0。程序里的版本号从 `Cargo.toml` 的 `version` 读取。
 
 ```text
 tiaotiaomao                    启动服务（默认）
 tiaotiaomao update [选项]      从 GitHub Releases 检查并更新到最新版本
 tiaotiaomao mcp [选项]         启动 MCP 服务（stdio），让 AI 助手通过 /api/v1 管理网址
-tiaotiaomao --version          打印 tiaotiaomao 1.4.0（也可用 -V 或 version）
+tiaotiaomao --version          打印 tiaotiaomao 1.5.0（也可用 -V 或 version）
 tiaotiaomao --help             中文帮助（也可用 -h 或 help）
 
 multihop ...                   旧名，与上面完全一样；启动时提示已更名
@@ -40,8 +40,8 @@ multihop ...                   旧名，与上面完全一样；启动时提示�
 
 发版全自动，人只做三步：
 
-1. 改 `Cargo.toml` 里的 `version`（比如 `1.0.1`），提 PR 合并到 `main`。
-2. 在 `main` 上打标签并推送：`git tag v1.0.1 && git push origin v1.0.1`。标签必须和 `Cargo.toml` 的版本一致（`v` 加版本号），不一致工作流会报错停下。
+1. 更新 `Cargo.toml` 里的版本，提 PR 合并到 `main`。
+2. 在 `main` 上给该版本打标签并推送，例如本次为 `git tag v1.5.0 && git push origin v1.5.0`。标签必须和 `Cargo.toml` 的版本一致（`v` 加版本号），不一致工作流会报错停下。
 3. `.github/workflows/release.yml` 自动构建并发布 Release：编译 Linux x86_64，打包成固定名字的安装包，生成 `SHA256SUMS`，发布到 GitHub Release，说明是中文，写明这个版本的改动、两种升级方式和配置注意事项。
 
 也可以在 GitHub 的 Actions 页面手动运行 Release 工作流，填一个已经存在的标签，用来重新发布。
@@ -72,11 +72,11 @@ Cookie 的名字不变，标记 HttpOnly、SameSite=Lax，路径 `/admin`；Secu
 
 ## 怎么升级
 
-**方式一：手动下载替换。** 停掉服务，下载安装包，用里面的 `tiaotiaomao` 替换原来的程序，再启动。数据库文件不用动。Windows 没有发布安装包，请自行编译（`cargo build --release`）后替换 `tiaotiaomao.exe`。
+**方式一：手动下载替换。** 停掉服务，下载安装包，用里面的 `tiaotiaomao` 替换原来的程序，再启动。启动时会自动迁移数据库，升级前建议备份数据库文件。Windows 没有发布安装包，请自行编译（`cargo build --release`）后替换 `tiaotiaomao.exe`。
 
 **方式二：用内置更新（Linux）。** 两个入口，做的是同一件事：访问 GitHub Releases 的最新版本，下载安装包和 `SHA256SUMS`，校验 SHA-256，通过才替换程序。校验不通过、下载失败、替换失败都会中止，原来的程序不受影响。
 
-- 后台：页头右上角版本号旁的「检查更新」。已是最新版本会提示「已是最新版本 v1.4.0」；有新版本会弹出页内确认框，写明当前版本、新版本、发布时间和更新说明摘要，点「立即更新」，程序下载、校验、替换后自己重启，页面会提示「正在重启，几秒后自动刷新」并在服务恢复后自动刷新；点「稍后」就关掉。
+- 后台：页头右上角版本号旁的「检查更新」。已是最新版本会提示当前版本；有新版本会弹出页内确认框，写明当前版本、新版本、发布时间和更新说明摘要，点「立即更新」，程序下载、校验、替换后自己重启，页面会提示「正在重启，几秒后自动刷新」并在服务恢复后自动刷新；点「稍后」就关掉。
   后台还会自动检查：每次打开后台页面时看一下上次检查的时间（浏览器 localStorage 的 `tiaotiaomao:last-update-check`，旧键 `multihop:last-update-check` 仍会读），满 24 小时才查一次，不轮询；有新版本才弹出上面的确认框，没有新版本、没有 Release 或出错都不打扰。手动点「检查更新」不受这个限制，任何时候都真的去查，查完刷新时间。
 - 命令行：
 
