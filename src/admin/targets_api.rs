@@ -1,5 +1,5 @@
 //! 「网址状态」页的接口：列出所有目标网址的检测结果，重测单个或全部。
-//! 页面和接口读的是同一份 `target_status`，页面的数字就是接口返回的数字。
+//! 页面和接口读的是同一份候选地址检测结果。
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
@@ -14,6 +14,7 @@ use crate::storage::{TargetHealth, TargetStatusRecord};
 #[derive(Debug, Serialize)]
 pub struct TargetStatusView {
     pub id: i64,
+    pub candidate_id: i64,
     pub url_id: i64,
     pub url_name: String,
     pub link: String,
@@ -35,13 +36,14 @@ fn to_view(row: &crate::storage::TargetRow) -> TargetStatusView {
             s.status,
             s.http_status,
             s.latency_ms,
-            Some(s.checked_at),
+            Some(s.checked_at / 1_000_000_000),
             s.error.clone(),
         ),
         None => (TargetHealth::None, None, None, None, None),
     };
     TargetStatusView {
         id: row.target.id,
+        candidate_id: row.candidate_id,
         url_id: row.url_id,
         url_name: row.url_name.clone(),
         link: row.target.link.clone(),
@@ -85,19 +87,13 @@ pub struct StatusQuery {
 /// 在阻塞线程上探测一批目标，再把结果写回库里
 async fn probe_and_save(
     state: &AppState,
-    links: Vec<(i64, String)>,
+    links: Vec<crate::storage::Candidate>,
 ) -> Result<Vec<TargetStatusRecord>, AdminError> {
     if links.is_empty() {
         return Ok(Vec::new());
     }
     let checked: Vec<TargetStatusRecord> = tokio::task::spawn_blocking(move || {
-        links
-            .into_iter()
-            .map(|(id, link)| {
-                let at = crate::core::probe_now();
-                crate::core::probe(&link).into_record(id, at)
-            })
-            .collect()
+        links.iter().map(crate::core::probe_candidate).collect()
     })
     .await
     .map_err(|_| AdminError::Internal("检测任务异常中断，请重试".to_string()))?;
@@ -113,23 +109,32 @@ async fn probe_and_save(
     Ok(checked)
 }
 
-/// 手动重测一个目标
+#[derive(Deserialize)]
+pub struct CheckQuery {
+    candidate: Option<i64>,
+}
+
+/// 手动重测一个候选，旧页面省略编号时重测主地址。
 pub async fn check_one(
     _auth: Authed,
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    Query(query): Query<CheckQuery>,
 ) -> Result<Json<Value>, AdminError> {
-    let target = state
-        .with_core(move |core| Ok(core.storage().get_target(id)?))
+    let candidate = state
+        .with_core(move |core| Ok(core.storage().get_candidate(id, query.candidate)?))
         .await?;
-    let results = probe_and_save(&state, vec![(target.id, target.link.clone())]).await?;
+    let candidate_id = candidate.id;
+    probe_and_save(&state, vec![candidate]).await?;
     let view = state
         .with_core(move |core| {
             let rows = core.storage().target_rows()?;
-            Ok(rows.iter().find(|row| row.target.id == id).map(to_view))
+            Ok(rows
+                .iter()
+                .find(|row| row.candidate_id == candidate_id)
+                .map(to_view))
         })
         .await?;
-    let _ = results;
     match view {
         Some(view) => Ok(Json(serde_json::to_value(view).unwrap_or(Value::Null))),
         None => Err(crate::storage::StorageError::TargetNotFound(id).into()),
@@ -141,10 +146,9 @@ pub async fn check_all(
     _auth: Authed,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, AdminError> {
-    let targets = state
-        .with_core(|core| Ok(core.storage().list_enabled_targets()?))
+    let links = state
+        .with_core(|core| Ok(core.storage().enabled_candidates()?))
         .await?;
-    let links: Vec<(i64, String)> = targets.into_iter().map(|t| (t.id, t.link)).collect();
     let total = links.len();
     let results = probe_and_save(&state, links).await?;
     let down = results

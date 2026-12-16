@@ -202,11 +202,22 @@ pub struct TargetRecord {
     pub enabled: bool,
     #[serde(default)]
     pub vpn_required: bool,
+    #[serde(default)]
+    pub candidates: Vec<Candidate>,
     pub sort_order: i32,
     pub created_at: i64,
 }
 
-/// What a probe found, as stored in `target_status`
+/// 顺序和地址参与批量预览的校验，定时检测更新不影响预览。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Candidate {
+    pub id: i64,
+    pub link: String,
+    #[serde(skip)]
+    pub status: Option<TargetStatusRecord>,
+}
+
+/// 服务器检测状态
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TargetHealth {
     /// Answers with 2xx, or with a 3xx that the probe recorded as it is
@@ -264,11 +275,11 @@ impl fmt::Display for TargetHealth {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[allow(dead_code)] // Public API used in tests
 pub struct TargetStatusRecord {
-    pub target_id: i64,
+    pub candidate_id: i64,
     pub status: TargetHealth,
     pub http_status: Option<i32>,
     pub latency_ms: Option<i64>,
-    /// Unix seconds
+    /// 检测开始时间，Unix 纳秒，用于拒绝同一秒内迟到的结果。
     pub checked_at: i64,
     pub error: Option<String>,
 }

@@ -4,8 +4,7 @@
 //! - `前缀.入口域名/短码` at a pooled entry host runs the jump engine, plans the whole chain with
 //!   the page layer, and redirects to the first hop (or straight to the target when every layer
 //!   was skipped).
-//! - `/_hop/<token>/<n>` 执行本次访问的第 n 跳。末跳需要提醒时等待手动确认，
-//!   仅向该跳的 `/continue` 提交 POST 才能继续。
+//! - `/_hop/<token>/<n>` 执行本次访问的第 n 跳，末跳可用 POST 选线或确认提醒。
 //! - Everything else gets a Chinese page with the right status, never an empty 404.
 //!
 //! Behaviour is described in `docs/spec.md` and `docs/architecture.md`.
@@ -16,6 +15,7 @@ pub(crate) mod domain_check;
 mod geo;
 mod html;
 pub(crate) mod ip_store;
+mod selection;
 pub(crate) mod ua_info;
 mod visitor;
 mod visits;
@@ -44,7 +44,8 @@ use crate::stats::DayRanges;
 use crate::storage::{DomainPool, Storage, VisitRecord};
 
 use html::{error_page, is_web_url, nested_page, stay_page, StayKind};
-use visits::{Hop, VisitStore};
+use selection::{BoardPlan, Step};
+use visits::{Hop, HopAction, VisitStore};
 
 /// Path prefix of the hops of a planned visit
 const HOP_PREFIX: &str = "_hop";
@@ -237,9 +238,12 @@ async fn public_handler(
     headers: HeaderMap,
 ) -> Response {
     let segments: Vec<&str> = uri.path().split('/').filter(|s| !s.is_empty()).collect();
-    let confirm =
-        method == Method::POST && matches!(segments.as_slice(), [HOP_PREFIX, _, _, "continue"]);
-    if method != Method::GET && method != Method::HEAD && !confirm {
+    let submit = method == Method::POST
+        && matches!(
+            segments.as_slice(),
+            [HOP_PREFIX, _, _, "continue"] | [HOP_PREFIX, _, _, "pick" | "continue", _]
+        );
+    if method != Method::GET && method != Method::HEAD && !submit {
         return Reply::error(
             StatusCode::METHOD_NOT_ALLOWED,
             "不支持的请求方式",
@@ -261,22 +265,21 @@ async fn public_handler(
     }
 
     let reply = match segments.as_slice() {
-        [HOP_PREFIX, token, index] => hop_visit(&state, &host, token, index, false).await,
-        [HOP_PREFIX, token, index, "continue"] if confirm => {
-            hop_visit(&state, &host, token, index, true).await
+        [HOP_PREFIX, token, index] => hop_visit(&state, &host, token, index, Step::Show).await,
+        [HOP_PREFIX, token, index, "continue"] if submit => {
+            hop_visit(&state, &host, token, index, Step::Confirm).await
         }
-        [code] => entry_request(&state, &host, code, None, &headers, peer.map(|c| c.0)).await,
-        // 发布页上点了一条线路：`/短码/t/编号`
-        [code, "t", raw_id] => match raw_id.parse::<i64>() {
-            Ok(id) => {
-                entry_request(&state, &host, code, Some(id), &headers, peer.map(|c| c.0)).await
-            }
-            Err(_) => Reply::not_found(),
-        },
+        [HOP_PREFIX, token, index, "pick", key] if submit => {
+            hop_visit(&state, &host, token, index, Step::Pick(key)).await
+        }
+        [HOP_PREFIX, token, index, "continue", key] if submit => {
+            hop_visit(&state, &host, token, index, Step::ConfirmPick(key)).await
+        }
+        [code] => entry_request(&state, &host, code, &headers, peer.map(|c| c.0)).await,
         _ => not_found_for(&state, &host).await,
     };
     let mut response = reply.into_response();
-    if confirm {
+    if submit {
         response.headers_mut().insert(
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
@@ -285,14 +288,10 @@ async fn public_handler(
     response
 }
 
-/// 检测结果在 30 秒内算新鲜：访问时先用缓存，过期才重新检测
-const STATUS_TTL_SECS: i64 = 30;
-
 /// 一次入口请求需要先读出来的东西。读到之后就把存储锁放掉，检测网络时不占着它。
 struct EntrySnapshot {
     url: crate::storage::UrlRecord,
     entry_host: String,
-    short_code: String,
     targets: Vec<crate::storage::TargetRecord>,
     switches: GlobalSwitches,
     entry_root: String,
@@ -342,217 +341,91 @@ fn load_entry(
     Ok(EntrySnapshot {
         url,
         entry_host: host.to_string(),
-        short_code: code.to_string(),
         targets,
         switches,
         entry_root,
     })
 }
 
-/// 30 秒内检测过的目标直接用缓存，过期的重新检测；返回每个目标的最新结果
-async fn refresh_statuses(
-    state: &PublicState,
-    targets: &[crate::storage::TargetRecord],
-) -> std::collections::HashMap<i64, crate::storage::TargetStatusRecord> {
-    use crate::storage::TargetStatusRecord;
-    let now = crate::core::probe_now();
-    let mut statuses = {
-        let storage = state.storage.lock().await;
-        storage.all_target_statuses().unwrap_or_default()
-    };
-    let stale: Vec<(i64, String)> = targets
-        .iter()
-        .filter(|t| {
-            statuses
-                .get(&t.id)
-                .map(|s| now - s.checked_at > STATUS_TTL_SECS)
-                .unwrap_or(true)
-        })
-        .map(|t| (t.id, t.link.clone()))
-        .collect();
-    if stale.is_empty() {
-        return statuses;
-    }
-    let checked: Vec<TargetStatusRecord> = tokio::task::spawn_blocking(move || {
-        stale
-            .into_iter()
-            .map(|(id, link)| {
-                let at = crate::core::probe_now();
-                crate::core::probe(&link).into_record(id, at)
-            })
-            .collect()
-    })
-    .await
-    .unwrap_or_default();
-    if !checked.is_empty() {
-        let mut storage = state.storage.lock().await;
-        for record in &checked {
-            if let Err(e) = storage.save_target_status(record) {
-                tracing::warn!("保存目标检测结果失败：{}", e);
-            }
-            statuses.insert(record.target_id, record.clone());
-        }
-    }
-    statuses
-}
-
-/// 自动挑可用：权重大的先试，权重相同按拖动顺序
-fn order_by_weight(targets: &[crate::storage::TargetRecord]) -> Vec<crate::storage::TargetRecord> {
-    let mut ordered = targets.to_vec();
-    ordered.sort_by(|a, b| {
-        b.weight
-            .cmp(&a.weight)
-            .then(a.sort_order.cmp(&b.sort_order))
-    });
-    ordered
-}
-
-/// 发布页：列出启用的线路和它们的检测结果
-fn board_reply(
-    snapshot: &EntrySnapshot,
-    targets: &[crate::storage::TargetRecord],
-    statuses: &std::collections::HashMap<i64, crate::storage::TargetStatusRecord>,
-    mainland: bool,
-) -> Reply {
-    let lines: Vec<board::BoardLine> = targets
-        .iter()
-        .filter(|t| t.enabled)
-        .map(|t| {
-            let status = statuses.get(&t.id);
-            board::BoardLine {
-                target_id: t.id,
-                vpn_warning: mainland && t.vpn_required,
-                host: board::host_of(&t.link),
-                link: t.link.clone(),
-                status: status
-                    .map(|s| s.status)
-                    .unwrap_or(crate::storage::TargetHealth::None),
-                latency_ms: status.and_then(|s| s.latency_ms),
-            }
-        })
-        .collect();
-    Reply::Html(
-        StatusCode::OK,
-        board::board_page(
-            &snapshot.url.name,
-            &snapshot.short_code,
-            &lines,
-            " · 刚刚更新",
-        ),
-    )
-}
-
-/// 一次入口请求：认入口、找短链、按打开方式选目标，再走原来的中转和出口。
+/// 入口解析一次访客。发布页只规划到实际落点，目标由同一次访问稍后选定。
 async fn entry_request(
     state: &PublicState,
     host: &str,
     code: &str,
-    chosen: Option<i64>,
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
 ) -> Reply {
-    let snapshot = {
+    use crate::storage::TargetMode;
+    let mut snapshot = {
         let storage = state.storage.lock().await;
         match load_entry(&storage, host, code) {
             Ok(snapshot) => snapshot,
             Err(reply) => return reply,
         }
     };
-    use crate::storage::{OpenMode, TargetMode};
     let visitor = visitor::resolve(headers, peer);
-
-    let enabled: Vec<crate::storage::TargetRecord> = snapshot
-        .targets
-        .iter()
-        .filter(|t| t.enabled)
-        .cloned()
-        .collect();
-
-    let chosen_target = match chosen {
-        Some(id) => match enabled.iter().find(|t| t.id == id) {
-            Some(target) => Some(target.clone()),
-            None => {
-                return Reply::error(
-                    StatusCode::NOT_FOUND,
-                    "线路不存在",
-                    "这条线路不存在或已经停用，请重新打开短链。",
-                )
-            }
-        },
-        None => None,
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+    let mut rng = StdRng::from_entropy();
+    let url_id = snapshot.url.id.unwrap_or_default();
+    let target = match snapshot.url.target_mode {
+        TargetMode::Single => {
+            let Some(t) = snapshot.targets.iter().find(|t| t.enabled) else {
+                return selection::missing_line();
+            };
+            Some((&t.link, t.vpn_required))
+        }
+        TargetMode::Auto => {
+            snapshot.targets = match selection::refresh(state, url_id, &snapshot.targets).await {
+                Ok(rows) => rows,
+                Err(reply) => return reply,
+            };
+            selection::ordered(&snapshot.targets)
+                .find(|(_, c)| c.status.as_ref().is_some_and(|s| s.status.usable()))
+                .map(|(t, c)| (&c.link, t.vpn_required))
+        }
+        TargetMode::Board => None,
     };
-
-    // 发布页：不跳转，展示全部线路
-    if chosen_target.is_none() && snapshot.url.target_mode == TargetMode::Board {
-        let statuses = refresh_statuses(state, &enabled).await;
-        return board_reply(&snapshot, &enabled, &statuses, visitor.mainland);
-    }
-
-    let target = match (&snapshot.url.target_mode, chosen_target) {
-        (_, Some(target)) => target,
-        (TargetMode::Single, None) => match enabled.first() {
-            Some(target) => target.clone(),
-            None => {
-                return Reply::error(
-                    StatusCode::NOT_FOUND,
-                    "线路不存在",
-                    "这条短链暂时没有启用的线路。",
-                )
-            }
-        },
-        (TargetMode::Auto, None) | (TargetMode::Board, None) => {
-            let ordered = order_by_weight(&enabled);
-            let statuses = refresh_statuses(state, &ordered).await;
-            match ordered.iter().find(|t| {
-                statuses
-                    .get(&t.id)
-                    .map(|s| s.status.usable())
-                    .unwrap_or(false)
-            }) {
-                Some(target) => target.clone(),
-                // 全都不可用：回到发布页兜底
-                None => return board_reply(&snapshot, &enabled, &statuses, visitor.mainland),
-            }
+    let hit = EntryHit {
+        url_id,
+        entry_root: snapshot.entry_root.clone(),
+    };
+    let (link, warn) = match target {
+        Some((link, vpn)) => (
+            selection::destination(&snapshot.url, link, &mut rng),
+            vpn && visitor.mainland,
+        ),
+        None => {
+            let board = BoardPlan::new(&snapshot, hit, visitor, user_agent, &mut rng);
+            return plan_jump(state, &snapshot, "", false, Some(board), &mut rng).await;
         }
     };
-
-    let mut rng = StdRng::from_entropy();
-    let target_link = if snapshot.url.open_mode == OpenMode::Prefix {
-        JumpEngine::apply_prefix(
-            &target.link,
-            snapshot.url.prefix_length.max(3) as usize,
-            &mut rng,
-        )
-    } else {
-        target.link.clone()
-    };
-
-    let warn = target.vpn_required && visitor.mainland;
-    let (reply, hit) = plan_jump(state, &snapshot, &target_link, warn, &mut rng).await;
-    if let Some(hit) = hit {
+    let reply = plan_jump(state, &snapshot, &link, warn, None, &mut rng).await;
+    if matches!(reply, Reply::Redirect(_) | Reply::Html(StatusCode::OK, _)) {
         let mut storage = state.storage.lock().await;
-        count_visit(&mut storage, &hit, headers, visitor.ip, &DayRanges::now());
+        count_visit(
+            &mut storage,
+            &hit,
+            user_agent.as_deref(),
+            visitor.ip,
+            &DayRanges::now(),
+        );
     }
     reply
 }
 
-/// 选好目标之后走原来的中转和出口链条
+/// 两种末跳共用一次抽取，发布页替换掉最后的外部跳转动作。
 async fn plan_jump(
     state: &PublicState,
     snapshot: &EntrySnapshot,
     target_link: &str,
     warn: bool,
+    board: Option<BoardPlan>,
     rng: &mut StdRng,
-) -> (Reply, Option<EntryHit>) {
-    if !is_web_url(target_link) {
-        return (
-            Reply::error(
-                StatusCode::BAD_GATEWAY,
-                "目标链接无效",
-                "这条短链的目标不是有效的网页地址，请联系管理员。",
-            ),
-            None,
-        );
+) -> Reply {
+    if board.is_none() && !is_web_url(target_link) {
+        return invalid_target();
     }
     let storage = state.storage.lock().await;
     let results = match JumpEngine::new().execute_with_target(
@@ -565,11 +438,9 @@ async fn plan_jump(
         Ok(results) => results,
         Err(e) => {
             tracing::error!("跳转引擎执行失败：{}", e);
-            return (internal_error(), None);
+            return internal_error();
         }
     };
-
-    // 入口直接显示提醒时会重新读取全局购买链接，先释放规划时的存储锁。
     drop(storage);
     let mut hostnames: Vec<&str> = results
         .iter()
@@ -578,81 +449,59 @@ async fn plan_jump(
             JumpResult::OpenTarget { .. } => None,
         })
         .collect();
-
-    let hit = |id: Option<i64>| counted(id, snapshot.entry_root.clone());
-
-    // 全部跳过时，提醒仍需绑定本次访问使用的入口（包括历史入口）。
     let at_entry = hostnames.is_empty();
-    if at_entry && !warn {
-        return (
-            Reply::Redirect(target_link.to_string()),
-            hit(snapshot.url.id),
-        );
+    if at_entry {
+        if !warn && board.is_none() {
+            return Reply::Redirect(target_link.to_string());
+        }
+        hostnames.push(&snapshot.entry_host);
     }
-
     let token = VisitStore::new_token(rng);
-    let mut actions =
+    let actions =
         PageLayer::new().plan_actions(&results, snapshot.url.exit_mode, &|index, hostname| {
             state.config.hop_url(hostname, &token, index)
         });
-    if at_entry {
-        hostnames.push(&snapshot.entry_host);
-    }
     if hostnames.len() != actions.len() {
-        tracing::error!(
-            "页面层动作数（{}）和跳转数（{}）对不上",
-            actions.len(),
-            hostnames.len()
-        );
-        return (internal_error(), None);
-    }
-
-    if warn {
-        // 替换最后一个会发起外部请求的动作，嵌套出口也要等确认才创建 iframe。
-        let Some(last) = actions.last_mut() else {
-            return (internal_error(), None);
-        };
-        let nested = matches!(
-            last,
-            PageAction::ShowExitThenNest { .. } | PageAction::NestImmediate { .. }
-        );
-        let board_url =
-            (snapshot.url.target_mode == crate::storage::TargetMode::Board).then(|| {
-                state
-                    .config
-                    .entry_url(&snapshot.entry_host, &snapshot.short_code)
-            });
-        *last = PageAction::VpnWarning {
-            target_url: target_link.to_string(),
-            nested,
-            board_url,
-        };
+        return internal_error();
     }
     let first_url = state.config.hop_url(hostnames[0], &token, 0);
-    let hops = hostnames
+    let mut hops: Vec<Hop> = hostnames
         .into_iter()
         .zip(actions)
         .map(|(hostname, action)| Hop {
-            hostname: hostname.to_string(),
-            action,
+            hostname: hostname.to_owned(),
+            action: HopAction::Page(action),
         })
         .collect();
+    let Some(last) = hops.last_mut() else {
+        return internal_error();
+    };
+    let nested = matches!(
+        last.action,
+        HopAction::Page(PageAction::ShowExitThenNest { .. } | PageAction::NestImmediate { .. })
+    );
+    if let Some(mut board) = board {
+        board.nested = nested;
+        board.attach(&mut hops, &token, &state.config);
+    } else if warn {
+        last.action = HopAction::Page(PageAction::VpnWarning {
+            target_url: target_link.to_string(),
+            nested,
+            board_url: None,
+        });
+    }
     if !state.visits.insert(token.clone(), hops) {
-        return (
-            Reply::error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "访问人数过多",
-                "现在的访问量太大，请稍后再试。",
-            ),
-            None,
+        return Reply::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "访问人数过多",
+            "现在的访问量太大，请稍后再试。",
         );
     }
-    let reply = if at_entry {
-        hop_visit(state, &snapshot.entry_host, &token, "0", false).await
+    if at_entry {
+        hop_visit(state, &snapshot.entry_host, &token, "0", Step::Show).await
     } else {
         Reply::Redirect(first_url)
-    };
-    (reply, hit(snapshot.url.id))
+    }
 }
 
 /// 只计一次有效入口，后续跳和确认请求都不重复计数。
@@ -667,21 +516,18 @@ struct EntryHit {
 fn count_visit(
     storage: &mut Storage,
     hit: &EntryHit,
-    headers: &HeaderMap,
+    user_agent: Option<&str>,
     address: Option<std::net::IpAddr>,
     ranges: &DayRanges,
 ) {
-    let user_agent = headers
-        .get(header::USER_AGENT)
-        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
-    let kind = bot_detect::classify(user_agent.as_deref());
+    let kind = bot_detect::classify(user_agent);
     // only people are tracked as visitors
     let visitor = if kind == crate::storage::VisitKind::Human {
         match storage.visitor_salt(ranges) {
             Ok(salt) => Some(visitor::visitor_id(
                 &salt,
                 address,
-                user_agent.as_deref().unwrap_or(""),
+                user_agent.unwrap_or(""),
             )),
             Err(e) => {
                 tracing::error!("读取访客盐失败，这次访问只计数、不记访客：{}", e);
@@ -704,7 +550,7 @@ fn count_visit(
         hour: crate::stats::local_hour(now, crate::stats::tz_offset_hours()),
         at: now,
         ip: stored_ip.as_deref(),
-        user_agent: user_agent.as_deref().unwrap_or(""),
+        user_agent: user_agent.unwrap_or(""),
     };
     if let Err(e) = storage.record_visit(&record) {
         tracing::error!("记录浏览统计失败（跳转不受影响）：{}", e);
@@ -750,10 +596,6 @@ fn is_pooled_entry_host(storage: &Storage, host: &str) -> bool {
     }
 }
 
-fn counted(url_id: Option<i64>, entry_root: String) -> Option<EntryHit> {
-    url_id.map(|url_id| EntryHit { url_id, entry_root })
-}
-
 fn internal_error() -> Reply {
     Reply::error(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -768,7 +610,7 @@ async fn hop_visit(
     host: &str,
     token: &str,
     index: &str,
-    confirm: bool,
+    step: Step<'_>,
 ) -> Reply {
     let expired = || {
         Reply::error(
@@ -787,7 +629,31 @@ async fn hop_visit(
     if hop.hostname != host {
         return host_not_in_pool();
     }
+    let path = format!("/{HOP_PREFIX}/{token}/{index}");
     match hop.action {
+        HopAction::Board(board) => board.respond(state, &path, step).await,
+        HopAction::Page(action) => match step {
+            Step::Show | Step::Confirm => {
+                serve_page(
+                    state,
+                    action,
+                    &format!("{path}/continue"),
+                    matches!(step, Step::Confirm),
+                )
+                .await
+            }
+            _ => Reply::not_found(),
+        },
+    }
+}
+
+async fn serve_page(
+    state: &PublicState,
+    action: PageAction,
+    confirm_path: &str,
+    confirm: bool,
+) -> Reply {
+    match action {
         PageAction::VpnWarning {
             target_url,
             nested,
@@ -809,7 +675,7 @@ async fn hop_visit(
             let Some(domain) = url.host_str() else {
                 return invalid_target();
             };
-            let action = format!("/{HOP_PREFIX}/{token}/{index}/continue");
+
             let purchase = match state.storage.lock().await.get_vpn_purchase_url() {
                 Ok(url) => Some(url).filter(|url| crate::admin::valid_vpn_purchase_url(url)),
                 Err(e) => {
@@ -819,7 +685,12 @@ async fn hop_visit(
             };
             Reply::Html(
                 StatusCode::OK,
-                html::vpn_warning(domain, &action, board_url.as_deref(), purchase.as_deref()),
+                html::vpn_warning(
+                    domain,
+                    confirm_path,
+                    board_url.as_deref(),
+                    purchase.as_deref(),
+                ),
             )
         }
         _ if confirm => Reply::not_found(),

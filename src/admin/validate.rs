@@ -186,6 +186,44 @@ fn is_complete_host(host: &str) -> bool {
     labels.len() >= 2 && labels.iter().all(|l| is_label(l))
 }
 
+/// 主地址保留旧的 IP 和本地调试支持，备用项只收完整域名。
+pub fn target_mirrors(link: &str, hosts: &[String], prefix: bool) -> Result<Vec<String>, String> {
+    if hosts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let authority = link.split(['/', '?', '#']).nth(2).unwrap_or_default();
+    if authority.contains('@') || link.contains(['\\', '"', '<', '>']) {
+        return Err("配置域名列表时，原网址不能含登录信息、反斜杠、双引号或尖括号".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(main) = crate::storage::target_host(link) {
+        seen.insert(main.to_ascii_lowercase());
+    }
+    let mut result = Vec::new();
+    for (index, raw) in hosts.iter().enumerate() {
+        let host = raw.trim().to_ascii_lowercase();
+        let invalid = || format!("域名列表第 {} 行请只填完整域名", index + 2);
+        if host.ends_with('.') || root_domain(&host).is_err() {
+            return Err(invalid());
+        }
+        let address = crate::storage::with_target_host(link, &host).ok_or_else(invalid)?;
+        let parsed = reqwest::Url::parse(&address).map_err(|_| invalid())?;
+        if target_link(&address).is_err() || parsed.domain() != Some(host.as_str()) {
+            return Err(invalid());
+        }
+        if prefix && root_domain_target(&address).is_none() {
+            return Err(format!(
+                "域名列表第 {} 行启用了随机二级前缀，只能使用根域名",
+                index + 2
+            ));
+        }
+        if seen.insert(host.clone()) {
+            result.push(host);
+        }
+    }
+    Ok(result)
+}
+
 /// 根域名：`example.com` 这种只有两段的地址，且没有端口、路径、查询和锚点。
 /// 「随机二级前缀」只能加在这种地址前面，`a.example.com` 这类子域名加不了。
 pub fn root_domain_target(input: &str) -> Option<String> {

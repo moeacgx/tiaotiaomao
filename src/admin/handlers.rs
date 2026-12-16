@@ -439,6 +439,7 @@ pub struct CategoryRef {
 #[derive(Debug, Serialize)]
 pub struct TargetView {
     pub id: i64,
+    pub mirrors: Vec<String>,
     pub link: String,
     pub weight: i32,
     pub enabled: bool,
@@ -497,8 +498,8 @@ fn url_lookups(storage: &Storage) -> Result<UrlLookups, AdminError> {
         })
         .collect();
     let mut targets: HashMap<i64, Vec<crate::storage::TargetRecord>> = HashMap::new();
-    for row in storage.target_rows()? {
-        targets.entry(row.url_id).or_default().push(row.target);
+    for target in storage.all_targets()? {
+        targets.entry(target.url_id).or_default().push(target);
     }
     Ok(UrlLookups {
         codes: storage.all_short_codes()?,
@@ -546,6 +547,7 @@ fn to_url_view(url: UrlRecord, public: &PublicConfig, lookups: &mut UrlLookups) 
             .into_iter()
             .map(|t| TargetView {
                 id: t.id,
+                mirrors: t.mirrors(),
                 link: t.link,
                 weight: t.weight,
                 enabled: t.enabled,
@@ -631,6 +633,7 @@ pub async fn get_url(
 pub struct TargetSpec {
     #[serde(default)]
     pub id: Option<i64>,
+    pub mirrors: Option<Vec<String>>,
     pub link: String,
     #[serde(default)]
     pub weight: Option<i32>,
@@ -744,32 +747,116 @@ pub(super) fn validate_url_request(
 
 /// The target list a save writes: the rows the form sent, or the single target from `link`.
 fn validate_targets(
+    storage: &Storage,
     record: &UrlRecord,
     req: &UrlRequest,
 ) -> Result<Vec<crate::storage::TargetInput>, AdminError> {
+    let existing = match record.id {
+        Some(id) => storage.list_targets(id)?,
+        None => Vec::new(),
+    };
+    let prefix = record.open_mode == crate::storage::OpenMode::Prefix;
     let specs: Vec<crate::storage::TargetInput> = match &req.targets {
         Some(list) => {
             if list.is_empty() {
                 return Err(AdminError::InvalidInput("至少填一条目标网址".to_string()));
             }
             let mut out = Vec::with_capacity(list.len());
-            for (index, spec) in list.iter().enumerate() {
+            // 先为带编号的目标留位，旧客户端按链接及出现顺序继承同一条记录。
+            let mut reserved = std::collections::HashSet::new();
+            let by_id: HashMap<_, _> = existing.iter().map(|row| (row.id, row)).collect();
+            for id in list.iter().filter_map(|spec| spec.id) {
+                if !reserved.insert(id) || !by_id.contains_key(&id) {
+                    return Err(AdminError::InvalidInput(
+                        "目标编号重复或已失效，请重新打开编辑页".into(),
+                    ));
+                }
+            }
+            let mut previous = HashMap::new();
+            for row in &existing {
+                if !reserved.contains(&row.id) {
+                    previous
+                        .entry(row.link.as_str())
+                        .or_insert_with(std::collections::VecDeque::new)
+                        .push_back(row);
+                }
+            }
+            let mut matched = Vec::with_capacity(list.len());
+            for spec in list {
+                let old = match spec.id {
+                    Some(id) => by_id.get(&id).copied(),
+                    None => previous
+                        .get_mut(spec.link.trim())
+                        .and_then(|rows| rows.pop_front()),
+                };
+                matched.push(old);
+            }
+            // 无编号的旧客户端同时改地址时，只有一条未匹配线路才能确定原归属。
+            if list.len() == existing.len() && list.iter().all(|spec| spec.mirrors.is_none()) {
+                let mut missing = matched.iter_mut().filter(|row| row.is_none());
+                if let (Some(slot), None) = (missing.next(), missing.next()) {
+                    *slot = previous.values().find_map(|rows| rows.front().copied());
+                } else if previous
+                    .values()
+                    .flatten()
+                    .any(|row| row.candidates.len() > 1)
+                {
+                    return Err(AdminError::InvalidInput(
+                        "同时修改多个地址时请带上目标编号，以保留备用域名".into(),
+                    ));
+                }
+            }
+            for (index, (spec, old)) in list.iter().zip(matched).enumerate() {
                 let link = validate::target_link(&spec.link).map_err(|message| {
                     AdminError::InvalidInput(format!("第 {} 条目标网址{}", index + 1, message))
                 })?;
+                let hosts = spec
+                    .mirrors
+                    .clone()
+                    .unwrap_or_else(|| old.map(|row| row.mirrors()).unwrap_or_default());
+                let enabled = spec
+                    .enabled
+                    .or_else(|| old.map(|row| row.enabled))
+                    .unwrap_or(true);
+                let mirrors = validate::target_mirrors(&link, &hosts, enabled && prefix).map_err(
+                    |message| {
+                        AdminError::InvalidInput(format!("第 {} 条目标网址{}", index + 1, message))
+                    },
+                )?;
                 out.push(crate::storage::TargetInput {
-                    id: spec.id,
+                    id: old.map(|row| row.id),
+                    mirrors,
                     link,
-                    weight: validate::target_weight(spec.weight)
-                        .map_err(AdminError::InvalidInput)?,
-                    enabled: spec.enabled.unwrap_or(true),
+                    weight: validate::target_weight(
+                        spec.weight.or_else(|| old.map(|row| row.weight)),
+                    )
+                    .map_err(AdminError::InvalidInput)?,
+                    enabled,
                     vpn_required: spec.vpn_required,
                 });
             }
             out
         }
+        None if !existing.is_empty() => existing
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let link = if index == 0 { &record.link } else { &row.link };
+                let mirrors = validate::target_mirrors(link, &row.mirrors(), row.enabled && prefix)
+                    .map_err(AdminError::InvalidInput)?;
+                Ok(crate::storage::TargetInput {
+                    id: Some(row.id),
+                    link: link.clone(),
+                    mirrors,
+                    weight: row.weight,
+                    enabled: row.enabled,
+                    vpn_required: None,
+                })
+            })
+            .collect::<Result<_, AdminError>>()?,
         None => vec![crate::storage::TargetInput {
             id: None,
+            mirrors: Vec::new(),
             link: record.link.clone(),
             weight: 100,
             enabled: true,
@@ -778,7 +865,7 @@ fn validate_targets(
     };
 
     // 随机二级前缀只能加在根域名前面。服务端也拒绝：启用的线路里有一条不是根域名就不行。
-    if record.open_mode == crate::storage::OpenMode::Prefix {
+    if prefix {
         let blockers: Vec<&str> = specs
             .iter()
             .filter(|t| t.enabled && validate::root_domain_target(&t.link).is_none())
@@ -802,7 +889,7 @@ pub(super) fn create_url_view(
     req: &UrlRequest,
 ) -> Result<UrlView, AdminError> {
     let record = validate_url_request(storage, None, req)?;
-    let targets = validate_targets(&record, req)?;
+    let targets = validate_targets(storage, &record, req)?;
     if let Some(ids) = &req.categories {
         check_categories_exist(storage, ids)?;
     }
@@ -820,16 +907,13 @@ pub(super) fn update_url_view(
     storage.get_url(id)?;
     let record = validate_url_request(storage, Some(id), req)?;
     // 没有带 targets 时保留原来的列表，不能把已有多条目标清成一条
-    let targets = if req.targets.is_some() {
-        Some(validate_targets(&record, req)?)
-    } else {
-        None
-    };
+    let validated = validate_targets(storage, &record, req)?;
+    let targets = req.targets.as_ref().map(|_| validated.as_slice());
     if let Some(ids) = &req.categories {
         check_categories_exist(storage, ids)?;
     }
     // moving to another entry makes the storage layer issue a code under the new one
-    storage.save_url(record, targets.as_deref(), req.categories.as_deref())?;
+    storage.save_url(record, targets, req.categories.as_deref())?;
     build_url_view(storage, public, id)
 }
 

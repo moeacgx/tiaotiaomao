@@ -1421,7 +1421,7 @@
   function setTargetRowError(row, message, input) {
     var feedback = $('.target-feedback', row);
     row.classList.toggle('is-invalid', !!message);
-    $$('input', row).forEach(function (field) {
+    $$('input, textarea', row).forEach(function (field) {
       field.classList.remove('is-invalid');
       field.removeAttribute('aria-invalid');
     });
@@ -1446,10 +1446,12 @@
       if (!input || !toggle || !toggle.checked) { return; }
       var value = input.value.trim();
       if (value && !isRootDomain(value)) { blockers.push(value); }
+      domainLines(row).forEach(function (host) {
+        if (host && host.split('.').length !== 2 && isRootDomain(value)) { blockers.push(host); }
+      });
     });
     if (blockers.length) {
       if (prefixOption) { prefixOption.disabled = true; }
-      if (select.value === 'prefix' && !select.closest('.url-edit-modal')) { select.value = 'direct'; }
       if (note) {
         note.textContent = '这些启用的线路不是根域名，不能加二级前缀：' + blockers.join('、') + '。改成 example.com 这样的根域名，或改用直接打开。';
       }
@@ -1463,27 +1465,85 @@
     if (!invalid) { select.removeAttribute('aria-invalid'); }
   }
 
-  // ---------- 目标网址：行的增删与拖动 ----------
-  function newTargetRow() {
-    var row = document.createElement('div');
-    row.className = 'target-row';
-    row.innerHTML =
-      '<button type="button" class="target-grip" draggable="true" aria-label="拖动排序" title="拖动排序"><svg class="icon"><use href="#icon-stack-2"/></svg></button>' +
-      '<div class="target-field"><input type="text" class="form-control target-link" placeholder="https://example.com/page" autocomplete="off" spellcheck="false"><div class="target-feedback" hidden></div></div>' +
-      '<span class="target-weight"><input type="number" class="form-control target-weight-input" min="1" max="1000" step="1" value="100" aria-label="权重" title="权重，1 到 1000"></span>' +
-      '<label class="target-toggle" title="启用或停用这条线路"><input type="checkbox" class="target-enabled" checked><span>启用</span></label>' +
-      '<label class="target-toggle" title="中国大陆访客打开此线路前显示 VPN 提醒"><input type="checkbox" class="target-vpn-required"><span>需 VPN 打开</span></label>' +
-      '<button type="button" class="btn btn-sm btn-tint-danger target-remove" aria-label="删除这条网址" title="删除"><svg class="icon"><use href="#icon-trash"/></svg></button>';
-    return row;
+  // ---------- 目标网址：同站多域名 ----------
+  // 原文切片，避免 URL 序列化改写端口、转义、参数顺序或片段。
+  function targetParts(value) {
+    return /^(https?:\/\/(?:[^\/?#@]*@)*)(\[[^\]]+\]|[^\/?#:@]+)((?::\d+)?(?:[\/?#].*)?)$/.exec(value.trim());
   }
 
+  function domainLines(row) {
+    return $('.target-hosts', row).value.split(/\r?\n/).map(function (line) {
+      return line.trim().toLowerCase();
+    });
+  }
+
+  function showDomainCount(row) {
+    var count = new Set(domainLines(row).filter(Boolean)).size;
+    $('.target-domains summary span', row).textContent = count > 1 ? '（' + count + ' 个）' : '';
+  }
+
+  function syncMainHost(row) {
+    var parts = targetParts(targetRowLink(row).value);
+    if (!parts) { return; }
+    var lines = domainLines(row);
+    if (!row.dataset.mainHost && lines[0] && lines[0] !== parts[2].toLowerCase()) { lines.unshift(''); }
+    lines[0] = row.dataset.mainHost = parts[2];
+    $('.target-hosts', row).value = lines.join('\n');
+    showDomainCount(row);
+  }
+
+  function validDomain(host) {
+    var labels = host.split('.');
+    if (host.length > 253 || labels.length < 2 || /^\d+$/.test(labels[labels.length - 1])) { return false; }
+    if (!labels.every(function (label) { return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label); })) { return false; }
+    try { return new URL('https://' + host).hostname === host; }
+    catch (error) { return false; }
+  }
+
+  // 列表首行与完整目标双向同步，空列表回到当前主机名。
+  function commitDomains(row) {
+    var input = targetRowLink(row);
+    var parts = targetParts(input.value);
+    if (!parts) { return null; }
+    var field = $('.target-hosts', row);
+    var lines = domainLines(row);
+    var hosts = new Set();
+    for (var index = 0; index < lines.length; index++) {
+      var host = lines[index];
+      if (!host || hosts.has(host)) { continue; }
+      // 旧单网址允许 IP 和 localhost，原有主机名可直接保留。
+      if ((hosts.size || host !== parts[2].toLowerCase()) && !validDomain(host)) {
+        setTargetRowError(row, '域名列表第 ' + (index + 1) + ' 行请只填完整域名，例如 b.example.net', field);
+        return null;
+      }
+      hosts.add(host);
+    }
+    var ordered = Array.from(hosts);
+    if (!ordered.length) { ordered.push(parts[2]); }
+    if (ordered[0] !== parts[2].toLowerCase()) { input.value = parts[1] + ordered[0] + parts[3]; }
+    row.dataset.mainHost = ordered[0];
+    field.value = ordered.join('\n');
+    showDomainCount(row);
+    return ordered.slice(1);
+  }
+
+  // ---------- 目标网址：行的增删与拖动 ----------
   function initTargetRows(form, compact) {
     var rows = $('#target-rows', form);
 
     function refreshRows() {
       refreshPrefixOption(form);
-      if (!compact) { return; }
       targetRows(form).forEach(function (row, index, list) {
+        var parts = targetParts(targetRowLink(row).value);
+        if (parts) { row.dataset.mainHost = parts[2]; }
+        showDomainCount(row);
+        var feedback = $('.target-feedback', row);
+        feedback.id = 'route-error-' + index;
+        $('.target-hosts', row).setAttribute('aria-describedby', feedback.id);
+        targetRowLink(row).setAttribute('aria-describedby', feedback.id);
+        $('.target-weight-input', row).setAttribute('aria-describedby', feedback.id);
+        targetRowLink(row).setAttribute('aria-label', '第 ' + (index + 1) + ' 条目标网址');
+        if (!compact) { return; }
         if (!$('.route-tools', row)) {
           var tools = $('#url-route-tools').content.firstElementChild.cloneNode(true);
           var weight = $('.target-weight', row);
@@ -1492,11 +1552,6 @@
           $('.target-grip', tools).tabIndex = -1;
           row.append(weight, tools);
         }
-        var feedback = $('.target-feedback', row);
-        feedback.id = 'route-error-' + index;
-        targetRowLink(row).setAttribute('aria-describedby', feedback.id);
-        $('.target-weight-input', row).setAttribute('aria-describedby', feedback.id);
-        targetRowLink(row).setAttribute('aria-label', '第 ' + (index + 1) + ' 条目标网址');
         $('.route-tools', row).hidden = list.length === 1;
         $('[data-move=up]', row).disabled = index === 0;
         $('[data-move=down]', row).disabled = index === list.length - 1;
@@ -1505,21 +1560,24 @@
     refreshRows();
 
     form.addEventListener('input', function (e) {
-      if (e.target.classList.contains('target-link') || e.target.classList.contains('target-weight-input')) {
+      if (e.target.matches('.target-link, .target-hosts, .target-weight-input')) {
         var row = e.target.closest('.target-row');
-        if (row) { setTargetRowError(row, ''); }
+        setTargetRowError(row, '');
+        if (e.target.matches('.target-link')) { syncMainHost(row); }
+        if (e.target.matches('.target-hosts')) { showDomainCount(row); }
         refreshPrefixOption(form);
       }
     });
     form.addEventListener('change', function (e) {
-      if (e.target.classList.contains('target-enabled') || e.target.id === 'u-open-mode') {
+      if (e.target.matches('.target-hosts')) { commitDomains(e.target.closest('.target-row')); }
+      if (e.target.matches('.target-enabled, .target-hosts, #u-open-mode')) {
         refreshPrefixOption(form);
       }
     });
     form.addEventListener('click', function (e) {
       var add = e.target.closest('[data-action="target-add"]');
       if (add) {
-        var row = newTargetRow();
+        var row = $('#new-target-row', form).content.firstElementChild.cloneNode(true);
         rows.appendChild(row);
         refreshRows();
         $('.target-link', row).focus();
@@ -1541,10 +1599,12 @@
         if (rows.children.length === 1) {
           // 至少留一行，清空内容而不是删掉
           $('.target-link', current).value = '';
+          $('.target-hosts', current).value = '';
           $('.target-weight-input', current).value = '100';
           $('.target-enabled', current).checked = true;
           $('.target-vpn-required', current).checked = false;
           delete current.dataset.id;
+          delete current.dataset.mainHost;
           setTargetRowError(current, '');
         } else {
           var neighbor = current.nextElementSibling || current.previousElementSibling;
@@ -1603,6 +1663,11 @@
         setTargetRowError(row, message);
         return;
       }
+      var mirrors = commitDomains(row);
+      if (!mirrors) {
+        if (!row.classList.contains('is-invalid')) { setTargetRowError(row, '请填写完整的目标网址'); }
+        return;
+      }
       var weightInput = $('.target-weight-input', row);
       var weight = Number(weightInput ? weightInput.value : 100);
       if (!Number.isInteger(weight) || weight < 1 || weight > 1000) {
@@ -1611,7 +1676,8 @@
       }
       out.push({
         id: row.dataset.id ? Number(row.dataset.id) : null,
-        link: value,
+        link: input.value.trim(),
+        mirrors: mirrors,
         weight: weight,
         enabled: !!($('.target-enabled', row) || {}).checked,
         vpn_required: ($('.target-vpn-required', row) || {}).checked
@@ -1645,7 +1711,7 @@
       if (one) {
         var button = one;
         busy(button, true);
-        api('POST', '/admin/api/targets/' + button.dataset.id + '/check')
+        api('POST', '/admin/api/targets/' + button.dataset.id + '/check?candidate=' + button.dataset.candidate)
           .then(function (data) {
             busy(button, false);
             updateRow(button.closest('tr'), data);
@@ -1680,8 +1746,9 @@
     if (route || message.startsWith('目标链接')) {
       var row = targetRows(form)[route ? Number(route[1]) - 1 : 0];
       if (row) {
-        setTargetRowError(row, message);
-        focusUrlError(targetRowLink(row));
+        var field = message.includes('域名列表') ? $('.target-hosts', row) : targetRowLink(row);
+        setTargetRowError(row, message, field);
+        focusUrlError(field);
         return;
       }
     }
@@ -1755,7 +1822,7 @@
           setError(prefix, '前缀长度只能是 3 到 8');
         }
       }
-      var invalid = $('input.is-invalid, select.is-invalid', form);
+      var invalid = $('input.is-invalid, textarea.is-invalid, select.is-invalid', form);
       if (invalid) { focusUrlError(invalid); return; }
       if (!targets.length) { toast('至少填一条目标网址', 'err'); return; }
 
@@ -1787,7 +1854,7 @@
         else { location.href = '/admin/urls'; }
       }).catch(function (err) {
         saving(false);
-        if (compact) { showUrlSaveError(form, err); }
+        if (compact || /^第 \d+ 条目标网址/.test(err.message)) { showUrlSaveError(form, err); }
         else { fail(err); }
       });
     });

@@ -78,15 +78,19 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
         [],
     )?;
 
-    // Latest probe result of one target; one row per target, replaced on every check
+    // 一个编号只对应一个完整地址。旧的 target_status 没有地址，升级后重新检测。
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS target_status (
-            target_id INTEGER PRIMARY KEY,
-            status TEXT NOT NULL,
+        "CREATE TABLE IF NOT EXISTS target_candidates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            target_id INTEGER NOT NULL,
+            link TEXT NOT NULL,
+            sort_order INTEGER NOT NULL,
+            status TEXT,
             http_status INTEGER,
             latency_ms INTEGER,
-            checked_at INTEGER NOT NULL,
+            checked_at INTEGER,
             error TEXT,
+            UNIQUE(target_id, link),
             FOREIGN KEY (target_id) REFERENCES url_targets(id) ON DELETE CASCADE
         )",
         [],
@@ -343,6 +347,12 @@ fn migrate_url_targets(conn: &Connection) -> SqlResult<()> {
          SELECT id, link, 100, 1, 0, ?1 FROM urls
          WHERE id NOT IN (SELECT url_id FROM url_targets)",
         [now],
+    )?;
+    conn.execute(
+        "INSERT INTO target_candidates (target_id, link, sort_order)
+         SELECT id, link, 0 FROM url_targets t
+         WHERE NOT EXISTS (SELECT 1 FROM target_candidates c WHERE c.target_id = t.id)",
+        [],
     )?;
     Ok(())
 }

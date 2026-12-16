@@ -3,7 +3,7 @@ mod jump_engine;
 mod probe;
 
 pub use jump_engine::{GlobalSwitches, JumpEngine, JumpResult, LayerType};
-pub use probe::{now_unix as probe_now, probe};
+pub use probe::{probe_candidate, probe_now};
 
 use crate::plugins::{DomainColor, PluginHost};
 use crate::storage::{Storage, StorageResult};

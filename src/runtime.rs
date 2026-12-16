@@ -279,17 +279,16 @@ pub struct TargetSummary {
     pub down: usize,
 }
 
-/// 探测所有启用的目标网址，把最近一次结果写进 `target_status`。每条单独探测、单独保存，
+/// 探测所有启用的候选地址，把最近一次结果写进 `target_candidates`。每条单独探测、单独保存，
 /// 一条失败不影响其它条。
 pub fn target_pass(core: &Mutex<Core>) -> TargetSummary {
     let targets = {
         let core = lock(core);
-        core.storage().list_enabled_targets().unwrap_or_default()
+        core.storage().enabled_candidates().unwrap_or_default()
     };
     let mut summary = TargetSummary::default();
     for target in targets {
-        let at = crate::core::probe_now();
-        let record = crate::core::probe(&target.link).into_record(target.id, at);
+        let record = crate::core::probe_candidate(&target);
         summary.checked += 1;
         if record.status == crate::storage::TargetHealth::Down {
             summary.down += 1;

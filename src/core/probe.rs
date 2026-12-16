@@ -17,7 +17,7 @@ pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// 超过这个耗时但仍能打开的线路，发布页标成「较慢」
 pub const SLOW_MS: i64 = 1000;
 
-/// 一次检测的结果，`target_id` 由调用方填
+/// 一次检测的结果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOutcome {
     pub status: TargetHealth,
@@ -36,10 +36,9 @@ impl ProbeOutcome {
         }
     }
 
-    /// 填上一个目标的编号，变成可以直接存库的一行
-    pub fn into_record(self, target_id: i64, checked_at: i64) -> TargetStatusRecord {
+    fn into_record(self, candidate_id: i64, checked_at: i64) -> TargetStatusRecord {
         TargetStatusRecord {
-            target_id,
+            candidate_id,
             status: self.status,
             http_status: self.http_status,
             latency_ms: self.latency_ms,
@@ -111,10 +110,15 @@ pub fn probe(link: &str) -> ProbeOutcome {
     }
 }
 
-pub fn now_unix() -> i64 {
+pub fn probe_candidate(candidate: &crate::storage::Candidate) -> TargetStatusRecord {
+    let started = probe_now();
+    probe(&candidate.link).into_record(candidate.id, started)
+}
+
+pub fn probe_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
+        .map(|d| d.as_nanos() as i64)
         .unwrap_or(0)
 }
 
