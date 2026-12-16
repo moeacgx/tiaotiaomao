@@ -443,7 +443,7 @@ fn time_cell(ts: Option<i64>) -> String {
 
 fn copy_button(text: &str) -> String {
     format!(
-        "<button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"copy\" data-text=\"{}\"><svg class=\"icon\"><use href=\"#icon-copy\"/></svg></button>",
+        "<button type=\"button\" class=\"btn btn-sm btn-tint\" data-action=\"copy\" data-text=\"{}\" aria-label=\"复制短链\"><svg class=\"icon\"><use href=\"#icon-copy\"/></svg></button>",
         esc(text)
     )
 }
@@ -670,45 +670,8 @@ pub fn urls_body(
     html.push_str(include_str!("assets/url-batch.html"));
     html.push_str("<div class=\"table-wrap urls-wrap\"><table class=\"table table-hover urls-table\"><colgroup><col class=\"col-select\"><col class=\"col-id\"><col class=\"col-name\"><col class=\"col-addr\"><col class=\"col-people\"><col class=\"col-target\"><col class=\"col-chain\"><col class=\"col-cats\"><col class=\"col-actions\"></colgroup><thead><tr><th class=\"td-select\"><span class=\"visually-hidden\">选择</span></th><th>编号</th><th>名称</th><th>最终访问地址</th><th class=\"th-people\" aria-label=\"今日真人 / 近 7 天真人\"><span>今日真人</span><span>近 7 天真人</span></th><th>目标链接</th><th>链路</th><th>分类</th><th class=\"nowrap\">操作</th></tr></thead><tbody>");
     for u in urls {
-        let note = u
-            .note
-            .as_deref()
-            .filter(|n| !n.is_empty())
-            .map(|n| {
-                format!(
-                    "<div class=\"url-note\" title=\"{}\">{}</div>",
-                    esc(n),
-                    esc(n)
-                )
-            })
-            .unwrap_or_default();
         let (today, week) = visits.get(&u.id).copied().unwrap_or((0, 0));
-        html.push_str(&format!(
-            "<tr data-id=\"{id}\" data-name=\"{name_attr}\" data-code=\"{code_attr}\" data-entry=\"{entry_attr}\" data-target=\"{target_attr}\">\
-             <td class=\"td-select\">{checkbox}</td>\
-             <td class=\"td-id\"><span class=\"badge bg-blue-lt\">#{id}</span></td>\
-             <td class=\"td-name\"><div class=\"url-name\" title=\"{name_attr}\">{name}</div>{note}</td>\
-             <td class=\"td-addr\">{short}</td>\
-             <td class=\"td-people\"><span class=\"people-cell\"><span class=\"people-item\"><span class=\"people-label\">今日</span><span class=\"people-num\">{today}</span></span><span class=\"people-sep\">/</span><span class=\"people-item\"><span class=\"people-label\">近 7 天</span><span class=\"people-num\">{week}</span></span></span></td>\
-             <td class=\"td-target\"><a class=\"target-link\" href=\"{link}\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"{link}\">{link}</a></td>\
-             <td class=\"td-chain\">{chain}</td>\
-             <td class=\"td-cats\">{cats}</td>\
-             <td class=\"td-actions\"><div class=\"cell-actions\"><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{id}/edit\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"编辑\" aria-label=\"编辑\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-url\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"删除\" aria-label=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div></td></tr>",
-            id = u.id,
-            checkbox = url_checkbox(u),
-            name_attr = esc(&u.name),
-            code_attr = esc(u.short_code.as_deref().unwrap_or("")),
-            entry_attr = esc(&u.entry_domain),
-            target_attr = esc(&u.link),
-            name = esc(&u.name),
-            note = note,
-            short = short_link_cell(u),
-            today = today,
-            week = week,
-            link = esc(&u.link),
-            chain = chain_cell(u),
-            cats = category_cell(u),
-        ));
+        html.push_str(&url_row(u, today, week));
     }
     html.push_str("</tbody></table></div>");
     // 窄屏卡片：表格在 ≤991px 被隐藏，只显示这一份
@@ -717,8 +680,50 @@ pub fn urls_body(
         let (today, week) = visits.get(&u.id).copied().unwrap_or((0, 0));
         html.push_str(&url_card(u, today, week));
     }
-    html.push_str("</ul></div>");
+    html.push_str("</ul><div id=\"urls-empty\" class=\"empty-state\" role=\"status\" hidden>没有匹配的短链</div></div>");
+    html.push_str(include_str!("assets/url-editor.html"));
     html
+}
+
+pub(super) fn url_row(u: &UrlView, today: i64, week: i64) -> String {
+    let note = u
+        .note
+        .as_deref()
+        .filter(|n| !n.is_empty())
+        .map(|n| {
+            format!(
+                "<div class=\"url-note\" title=\"{}\">{}</div>",
+                esc(n),
+                esc(n)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "<tr data-id=\"{id}\" data-name=\"{name_attr}\" data-code=\"{code_attr}\" data-entry=\"{entry_attr}\" data-target=\"{target_attr}\">\
+         <td class=\"td-select\">{checkbox}</td>\
+         <td class=\"td-id\"><span class=\"badge bg-blue-lt\">#{id}</span></td>\
+         <td class=\"td-name\"><div class=\"url-name\" title=\"{name_attr}\">{name}</div>{note}</td>\
+         <td class=\"td-addr\">{short}</td>\
+         <td class=\"td-people\"><span class=\"people-cell\"><span class=\"people-item\"><span class=\"people-label\">今日</span><span class=\"people-num\">{today}</span></span><span class=\"people-sep\">/</span><span class=\"people-item\"><span class=\"people-label\">近 7 天</span><span class=\"people-num\">{week}</span></span></span></td>\
+         <td class=\"td-target\"><a class=\"target-link\" href=\"{link}\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"{link}\">{link}</a></td>\
+         <td class=\"td-chain\">{chain}</td>\
+         <td class=\"td-cats\">{cats}</td>\
+         <td class=\"td-actions\"><div class=\"cell-actions\"><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{id}/edit\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"编辑\" aria-label=\"编辑\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-url\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"删除\" aria-label=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div></td></tr>",
+        id = u.id,
+        checkbox = url_checkbox(u),
+        name_attr = esc(&u.name),
+        code_attr = esc(u.short_code.as_deref().unwrap_or("")),
+        entry_attr = esc(&u.entry_domain),
+        target_attr = esc(&u.link),
+        name = esc(&u.name),
+        note = note,
+        short = short_link_cell(u),
+        today = today,
+        week = week,
+        link = esc(&u.link),
+        chain = chain_cell(u),
+        cats = category_cell(u),
+    )
 }
 
 fn url_checkbox(url: &UrlView) -> String {
@@ -731,7 +736,7 @@ fn url_checkbox(url: &UrlView) -> String {
 }
 
 /// 窄屏下单条短链的卡片：编号和名称同一行，其余字段各占一行，左边线一致。
-fn url_card(u: &UrlView, today: i64, week: i64) -> String {
+pub(super) fn url_card(u: &UrlView, today: i64, week: i64) -> String {
     // 没有备注就不生成这一行
     let note = u
         .note
