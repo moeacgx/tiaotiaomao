@@ -115,6 +115,15 @@ jobs:
           {
             echo "## 这个版本做了什么"
             echo
+            if [ "$TAG" = "v1.6.0" ]; then
+              echo "- **全局 VPN 购买入口**。在后台「全局开关」保存「VPN 购买链接」后，访问前提醒页会显示「获取 VPN」。留空并保存即可隐藏入口。"
+              echo "- **手动确认访问**。中国大陆公网访客选择标有「需 VPN 打开」的线路时会看到提醒。点击「获取 VPN」会在新标签页打开购买链接，原页仍需手动点击「继续访问」才会跳转。"
+              echo "- **短链批量编辑**。勾选多条短链后，可批量修改分类，或按关键词、完整网址替换目标网址。提交前可逐条预览改动，核对影响范围。"
+              echo "- **即时取消编辑**。从列表进入单条或批量编辑后，点「取消」「返回列表」或使用浏览器后退即可丢弃草稿，立即恢复原来的筛选、勾选和滚动位置。"
+              echo
+              echo "### 提交记录"
+              echo
+            fi
             echo "${changes:-- 见提交记录}"
             echo
             echo "## 怎么升级"
@@ -137,7 +146,7 @@ jobs:
             echo
             echo "- 首次从后台保存账号设置前，必须设置 \`ADMIN_PASSWORD\`。已有后台保存的凭据时，服务从原数据库读取。其余配置项（\`TIAOTIAOMAO_DB_PATH\`、\`TIAOTIAOMAO_BIND\`、\`TIAOTIAOMAO_PORT\` 等）和升级前一样，不用改。旧的 \`MULTIHOP_\` 名字仍然可用，启动日志会提示改名。"
             echo "- 数据库不需要手动处理，程序启动时会自动迁移旧版数据库；默认库文件现在是 \`tiaotiaomao.db\`，旧版的 \`multihop.db\` 还在、新文件还没有时会继续用旧文件，不会新建空库。升级前建议先备份数据库。"
-            if [ "${TAG#v}" = "1.5.0" ]; then
+            if [ "${TAG#v}" = "1.5.0" ] || [ "${TAG#v}" = "1.6.0" ]; then
               echo "- v1.5.0 为既有目标线路自动补上默认关闭的 \`vpn_required\` 列，启动迁移保留原网址数据；升级前请备份 SQLite 数据库。"
               echo "- 要使用中国大陆访问提醒：Cloudflare 直接回源时启用 IP 地理位置并保留 \`CF-Connecting-IP\` 与 \`CF-IPCountry\`。宝塔/Nginx 反代时配置 \`TIAOTIAOMAO_TRUSTED_PROXIES\` 为程序看到的 Nginx 对端 CIDR，并由 Nginx 覆盖写入 \`X-Real-IP\`。普通公网来源或无 Cloudflare 国家头时，配置 \`TIAOTIAOMAO_GEOIP_CSV\` 指向本地 DB-IP Country Lite 双栈 CSV 或 CSV.gz；未配置时地区按未知处理。"
             fi
