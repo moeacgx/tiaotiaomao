@@ -292,13 +292,38 @@ impl Storage {
     /// The short link is fixed here: the URL gets a random short code under its entry host.
     /// The first target is written at the same time, so every short link has one.
     pub fn create_url(&mut self, url: UrlRecord) -> StorageResult<i64> {
-        let id = self.insert_url_row(&url)?;
-        self.sync_first_target_from_link(id, &url.link)?;
+        self.save_url(UrlRecord { id: None, ..url }, None, None)
+    }
+
+    /// 一次提交短链、线路和分类，避免访客读到只更新了首条链接的中间状态。
+    pub fn save_url(
+        &mut self,
+        url: UrlRecord,
+        targets: Option<&[TargetInput]>,
+        categories: Option<&[i64]>,
+    ) -> StorageResult<i64> {
+        let tx = self.conn.unchecked_transaction()?;
+        let id = match url.id {
+            Some(id) => {
+                self.update_url_row(id, &url)?;
+                id
+            }
+            None => self.insert_url_row(&url)?,
+        };
+        if let Some(targets) = targets {
+            self.replace_targets(id, targets)?;
+        } else {
+            self.sync_first_target_from_link(id, &url.link)?;
+        }
         self.ensure_short_code(id, &url.entry_domain)?;
+        if let Some(ids) = categories {
+            self.set_url_categories(id, ids)?;
+        }
+        tx.commit()?;
         Ok(id)
     }
 
-    fn insert_url_row(&mut self, url: &UrlRecord) -> StorageResult<i64> {
+    fn insert_url_row(&self, url: &UrlRecord) -> StorageResult<i64> {
         self.conn.execute(
             "INSERT INTO urls (name, link, note, entry_domain, transit_layers, exit_mode, transit_page_override, exit_page_override, target_mode, open_mode, prefix_length)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -322,7 +347,12 @@ impl Storage {
     /// Update a URL record. When the entry host changed, the URL also gets a short code under
     /// the new host. Short links that were already issued keep working.
     pub fn update_url(&mut self, url: UrlRecord) -> StorageResult<()> {
-        let id = url.id.ok_or(StorageError::UrlNotFound(0))?;
+        url.id.ok_or(StorageError::UrlNotFound(0))?;
+        self.save_url(url, None, None)?;
+        Ok(())
+    }
+
+    fn update_url_row(&self, id: i64, url: &UrlRecord) -> StorageResult<()> {
         let rows = self.conn.execute(
             "UPDATE urls SET name = ?2, link = ?3, note = ?4, entry_domain = ?5, transit_layers = ?6, exit_mode = ?7, transit_page_override = ?8, exit_page_override = ?9, target_mode = ?10, open_mode = ?11, prefix_length = ?12
              WHERE id = ?1",
@@ -344,9 +374,6 @@ impl Storage {
         if rows == 0 {
             return Err(StorageError::UrlNotFound(id));
         }
-        // the first target follows `urls.link`, so a changed link is a changed first target
-        self.sync_first_target_from_link(id, &url.link)?;
-        self.ensure_short_code(id, &url.entry_domain)?;
         Ok(())
     }
 
@@ -567,7 +594,7 @@ impl Storage {
 
     /// Short code of a URL under the given entry host. Creates a random one when the URL has
     /// none under that host yet.
-    pub fn ensure_short_code(&mut self, url_id: i64, entry_host: &str) -> StorageResult<String> {
+    pub fn ensure_short_code(&self, url_id: i64, entry_host: &str) -> StorageResult<String> {
         let existing: Option<String> = self
             .conn
             .query_row(

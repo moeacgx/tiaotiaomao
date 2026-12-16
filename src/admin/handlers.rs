@@ -442,6 +442,7 @@ pub struct TargetView {
     pub link: String,
     pub weight: i32,
     pub enabled: bool,
+    pub vpn_required: bool,
     pub sort_order: i32,
 }
 
@@ -548,6 +549,7 @@ fn to_url_view(url: UrlRecord, public: &PublicConfig, lookups: &mut UrlLookups) 
                 link: t.link,
                 weight: t.weight,
                 enabled: t.enabled,
+                vpn_required: t.vpn_required,
                 sort_order: t.sort_order,
             })
             .collect(),
@@ -634,6 +636,8 @@ pub struct TargetSpec {
     pub weight: Option<i32>,
     #[serde(default)]
     pub enabled: Option<bool>,
+    #[serde(default)]
+    pub vpn_required: Option<bool>,
 }
 
 /// Body of create and update. On update a missing `categories` leaves the categories alone.
@@ -758,6 +762,7 @@ fn validate_targets(
                     weight: validate::target_weight(spec.weight)
                         .map_err(AdminError::InvalidInput)?,
                     enabled: spec.enabled.unwrap_or(true),
+                    vpn_required: spec.vpn_required,
                 });
             }
             out
@@ -767,6 +772,7 @@ fn validate_targets(
             link: record.link.clone(),
             weight: 100,
             enabled: true,
+            vpn_required: None,
         }],
     };
 
@@ -799,19 +805,7 @@ pub(super) fn create_url_view(
     if let Some(ids) = &req.categories {
         check_categories_exist(storage, ids)?;
     }
-    // the storage layer issues the short code as part of creating the link
-    let id = storage.create_url(record)?;
-    if let Err(e) = storage.replace_targets(id, &targets) {
-        let _ = storage.delete_url(id);
-        return Err(e.into());
-    }
-    if let Some(ids) = &req.categories {
-        if let Err(e) = storage.set_url_categories(id, ids) {
-            // do not leave a half-made link behind
-            let _ = storage.delete_url(id);
-            return Err(e.into());
-        }
-    }
+    let id = storage.save_url(record, Some(&targets), req.categories.as_deref())?;
     build_url_view(storage, public, id)
 }
 
@@ -834,13 +828,7 @@ pub(super) fn update_url_view(
         check_categories_exist(storage, ids)?;
     }
     // moving to another entry makes the storage layer issue a code under the new one
-    storage.update_url(record)?;
-    if let Some(targets) = targets {
-        storage.replace_targets(id, &targets)?;
-    }
-    if let Some(ids) = &req.categories {
-        storage.set_url_categories(id, ids)?;
-    }
+    storage.save_url(record, targets.as_deref(), req.categories.as_deref())?;
     build_url_view(storage, public, id)
 }
 

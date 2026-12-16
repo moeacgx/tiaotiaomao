@@ -885,11 +885,12 @@ fn targets_block(url: Option<&UrlView>) -> String {
                 &target.link,
                 target.weight,
                 target.enabled,
+                target.vpn_required,
             ));
         }
     }
     if rows.is_empty() {
-        rows.push_str(&target_row_html(None, "", 100, true));
+        rows.push_str(&target_row_html(None, "", 100, true, false));
     }
     let mode = url.map(|u| u.target_mode.as_str()).unwrap_or("single");
     let open_mode = url.map(|u| u.open_mode.as_str()).unwrap_or("direct");
@@ -929,18 +930,26 @@ fn targets_block(url: Option<&UrlView>) -> String {
 }
 
 /// 一行目标网址。`id` 是已存在目标的编号，新建的行留空。
-fn target_row_html(id: Option<i64>, link: &str, weight: i32, enabled: bool) -> String {
+fn target_row_html(
+    id: Option<i64>,
+    link: &str,
+    weight: i32,
+    enabled: bool,
+    vpn_required: bool,
+) -> String {
     format!(
         "<div class=\"target-row\"{id_attr}>\
          <button type=\"button\" class=\"target-grip\" draggable=\"true\" aria-label=\"拖动排序\" title=\"拖动排序\"><svg class=\"icon\"><use href=\"#icon-stack-2\"/></svg></button>\
          <div class=\"target-field\"><input type=\"text\" class=\"form-control target-link\" value=\"{link}\" placeholder=\"https://example.com/page\" autocomplete=\"off\" spellcheck=\"false\"><div class=\"target-feedback\"></div></div>\
          <span class=\"target-weight\"><input type=\"number\" class=\"form-control target-weight-input\" min=\"1\" max=\"1000\" step=\"1\" value=\"{weight}\" aria-label=\"权重\" title=\"权重，1 到 1000\"></span>\
          <label class=\"target-toggle\" title=\"启用或停用这条线路\"><input type=\"checkbox\" class=\"target-enabled\"{checked}><span>启用</span></label>\
+         <label class=\"target-toggle\" title=\"中国大陆访客打开此线路前显示 VPN 提醒\"><input type=\"checkbox\" class=\"target-vpn-required\"{vpn_checked}><span>需 VPN 打开</span></label>\
          <button type=\"button\" class=\"btn btn-sm btn-tint-danger target-remove\" aria-label=\"删除这条网址\" title=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div>",
         id_attr = id.map(|v| format!(" data-id=\"{}\"", v)).unwrap_or_default(),
         link = esc(link),
         weight = weight,
         checked = if enabled { " checked" } else { "" },
+        vpn_checked = if vpn_required { " checked" } else { "" },
     )
 }
 

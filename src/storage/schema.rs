@@ -66,6 +66,7 @@ pub fn initialize_schema(conn: &Connection) -> SqlResult<()> {
             link TEXT NOT NULL,
             weight INTEGER NOT NULL DEFAULT 100,
             enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+            vpn_required INTEGER NOT NULL DEFAULT 0 CHECK(vpn_required IN (0, 1)),
             sort_order INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL,
             FOREIGN KEY (url_id) REFERENCES urls(id) ON DELETE CASCADE
@@ -271,6 +272,17 @@ fn migrate_plugin_setting_keys(conn: &Connection) -> SqlResult<()> {
 /// place, and every existing `urls.link` becomes the first target of its short link. Running it
 /// again changes nothing, so a restart never duplicates a target.
 fn migrate_url_targets(conn: &Connection) -> SqlResult<()> {
+    let has_vpn = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('url_targets') WHERE name = 'vpn_required')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !has_vpn {
+        conn.execute(
+            "ALTER TABLE url_targets ADD COLUMN vpn_required INTEGER NOT NULL DEFAULT 0 CHECK(vpn_required IN (0, 1))",
+            [],
+        )?;
+    }
     const COLUMNS: [(&str, &str); 3] = [
         ("target_mode", "TEXT NOT NULL DEFAULT 'single'"),
         ("open_mode", "TEXT NOT NULL DEFAULT 'direct'"),

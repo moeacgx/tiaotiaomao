@@ -19,6 +19,7 @@ pub struct TargetStatusView {
     pub link: String,
     pub weight: i32,
     pub enabled: bool,
+    pub vpn_required: bool,
     /// available / slow / down / unknown
     pub status: String,
     pub status_label: String,
@@ -46,6 +47,7 @@ fn to_view(row: &crate::storage::TargetRow) -> TargetStatusView {
         link: row.target.link.clone(),
         weight: row.target.weight,
         enabled: row.target.enabled,
+        vpn_required: row.target.vpn_required,
         status: status.as_str().to_string(),
         status_label: status.label().to_string(),
         http_status,

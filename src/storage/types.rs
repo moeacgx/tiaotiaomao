@@ -200,6 +200,8 @@ pub struct TargetRecord {
     /// Larger numbers are tried first; equal weights keep the dragged order
     pub weight: i32,
     pub enabled: bool,
+    #[serde(default)]
+    pub vpn_required: bool,
     pub sort_order: i32,
     pub created_at: i64,
 }

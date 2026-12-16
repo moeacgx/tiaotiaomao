@@ -5,7 +5,7 @@ pub mod vendor;
 #[cfg(not(test))]
 mod vendor;
 
-use cloudflare_ranges::is_cloudflare_ip;
+pub(crate) use cloudflare_ranges::is_cloudflare_ip;
 pub use types::{DomainColor, ProvinceResult};
 use vendor::MonitorVendor;
 

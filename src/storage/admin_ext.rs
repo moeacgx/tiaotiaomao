@@ -153,16 +153,19 @@ impl Storage {
     }
 
     /// Replace the categories of a URL with exactly this set
-    pub fn set_url_categories(&mut self, url_id: i64, category_ids: &[i64]) -> StorageResult<()> {
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM url_categories WHERE url_id = ?1", [url_id])?;
+    pub(super) fn set_url_categories(
+        &self,
+        url_id: i64,
+        category_ids: &[i64],
+    ) -> StorageResult<()> {
+        self.conn
+            .execute("DELETE FROM url_categories WHERE url_id = ?1", [url_id])?;
         for category_id in category_ids {
-            tx.execute(
+            self.conn.execute(
                 "INSERT OR IGNORE INTO url_categories (url_id, category_id) VALUES (?1, ?2)",
                 (url_id, category_id),
             )?;
         }
-        tx.commit()?;
         Ok(())
     }
 
