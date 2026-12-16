@@ -26,13 +26,13 @@ proxy_set_header X-Real-IP $remote_addr;
 
 ## 版本和命令行
 
-当前准备发布的版本是 1.6.0。程序里的版本号从 `Cargo.toml` 的 `version` 读取。
+当前准备发布的版本是 1.7.0。程序里的版本号从 `Cargo.toml` 的 `version` 读取。
 
 ```text
 tiaotiaomao                    启动服务（默认）
 tiaotiaomao update [选项]      从 GitHub Releases 检查并更新到最新版本
 tiaotiaomao mcp [选项]         启动 MCP 服务（stdio），让 AI 助手通过 /api/v1 管理网址
-tiaotiaomao --version          打印 tiaotiaomao 1.6.0（也可用 -V 或 version）
+tiaotiaomao --version          打印 tiaotiaomao 1.7.0（也可用 -V 或 version）
 tiaotiaomao --help             中文帮助（也可用 -h 或 help）
 
 multihop ...                   旧名，与上面完全一样；启动时提示已更名
@@ -45,7 +45,7 @@ multihop ...                   旧名，与上面完全一样；启动时提示�
 发版全自动，人只做三步：
 
 1. 更新 `Cargo.toml` 里的版本，提 PR 合并到 `main`。
-2. 在 `main` 上给该版本打标签并推送，例如本次为 `git tag v1.6.0 && git push origin v1.6.0`。标签必须和 `Cargo.toml` 的版本一致（`v` 加版本号），不一致工作流会报错停下。
+2. 在 `main` 上给该版本打标签并推送，例如本次为 `git tag v1.7.0 && git push origin v1.7.0`。标签必须和 `Cargo.toml` 的版本一致（`v` 加版本号），不一致工作流会报错停下。
 3. `.github/workflows/release.yml` 自动构建并发布 Release：编译 Linux x86_64，打包成固定名字的安装包，生成 `SHA256SUMS`，发布到 GitHub Release，说明是中文，写明这个版本的改动、两种升级方式和配置注意事项。
 
 也可以在 GitHub 的 Actions 页面手动运行 Release 工作流，填一个已经存在的标签，用来重新发布。
