@@ -849,13 +849,19 @@ textarea.form-control {
 .urls-wrap {
   overflow-x: visible;
 }
-/* 固定布局 + 全百分比列宽：表格永远等于卡片宽度，长内容省略，不会出现横向滑条 */
+/* 勾选列留出触控宽度，其余列按比例分配，长内容省略。 */
 .urls-table {
   table-layout: fixed;
   width: 100%;
 }
 .urls-table > :not(caption) > * > * {
   padding: 12px 14px;
+}
+.urls-table col.col-select {
+  width: 44px;
+}
+.urls-table .td-select {
+  padding: 0;
 }
 .urls-table col.col-id {
   width: 5%;
@@ -864,7 +870,7 @@ textarea.form-control {
   width: 11%;
 }
 .urls-table col.col-addr {
-  width: 30%;
+  width: calc(30% - 44px);
 }
 .urls-table col.col-people {
   width: 10%;
@@ -908,6 +914,17 @@ textarea.form-control {
 }
 .urls-table .td-id .badge {
   white-space: nowrap;
+}
+@media (min-width: 992px) and (max-width: 1300px) {
+  .urls-table > :not(caption) > * > :not(.td-select) {
+    padding-inline: 5px;
+  }
+  .urls-table col.col-id {
+    width: 54px;
+  }
+  .urls-table col.col-addr {
+    width: calc(35% - 98px);
+  }
 }
 .url-name {
   overflow: hidden;
@@ -1087,6 +1104,204 @@ textarea.form-control {
   align-items: center;
   gap: 12px;
   margin-left: auto;
+}
+
+/* 短链多选和变更预览 */
+.app-content.editing-url > :not(.page-head):not(.url-editor),
+.url-list-card [hidden],
+.url-batch [hidden] {
+  display: none !important;
+}
+.batch-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 12px 16px 0;
+  margin: 0;
+  list-style: none;
+  color: var(--mh-text-2);
+  font-size: 13px;
+}
+.url-editor > .batch-steps {
+  padding: 0 0 12px;
+}
+.batch-steps li + li::before {
+  content: '→';
+  margin-inline: 8px;
+  color: var(--mh-text-2);
+}
+.batch-steps [aria-current] {
+  color: var(--mh-primary-hover);
+  font-weight: 600;
+}
+.url-selection,
+.url-batch .card-header {
+  gap: 8px 12px;
+  padding: 10px 16px;
+  color: var(--mh-text-2);
+  font-size: 14px;
+}
+#urls-selected {
+  color: var(--mh-primary-hover);
+}
+.url-check,
+.batch-choices label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 44px;
+  margin: 0;
+  cursor: pointer;
+}
+.url-check input,
+.batch-choices input {
+  flex: none;
+  margin: 0;
+  cursor: pointer;
+}
+.url-check input:focus-visible,
+.url-selection button:focus-visible,
+.url-batch :is(button, input, select):focus-visible {
+  outline: 2px solid var(--mh-primary);
+  outline-offset: 2px;
+}
+.urls-table tr:has(.url-check :checked) td,
+.url-card:has(.url-check :checked) {
+  background: var(--mh-primary-tint);
+}
+.url-batch fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.url-batch legend.form-label {
+  float: none;
+}
+.batch-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: var(--mh-bg);
+  border-radius: var(--mh-radius-ctl);
+}
+.batch-tabs .btn {
+  padding-inline: 4px;
+  border-color: transparent;
+  color: var(--mh-text-2);
+  background: transparent;
+  box-shadow: none;
+}
+.batch-tabs .btn[aria-pressed="true"] {
+  color: var(--mh-primary-hover);
+  background: var(--mh-surface);
+  box-shadow: var(--mh-shadow-card);
+}
+.batch-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  overflow-wrap: anywhere;
+}
+.batch-preview {
+  border-top: 1px solid var(--mh-line);
+  padding-top: 16px;
+}
+#batch-hint,
+#batch-summary,
+.batch-change > span,
+.batch-value > span {
+  color: var(--mh-text-2);
+  font-size: 14px;
+}
+#batch-summary {
+  margin-inline-start: 8px;
+}
+#batch-issues:not(:empty) {
+  margin-block: 8px;
+  color: #a63220;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.url-batch input[aria-invalid="true"] {
+  border-color: var(--mh-danger);
+}
+.batch-change {
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+}
+.batch-change + .batch-change {
+  border-top: 1px solid var(--mh-line);
+}
+.batch-value {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr);
+  align-items: baseline;
+  margin-top: 6px;
+  font-size: 14px;
+}
+.batch-value code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.batch-value mark {
+  padding: 1px 0;
+  color: #126340;
+  background: var(--mh-success-tint);
+  font-weight: 600;
+}
+.batch-value.before mark {
+  color: #a63220;
+  background: var(--mh-danger-tint);
+}
+@media (max-width: 991.98px) {
+  .url-selection {
+    margin-bottom: 12px;
+    border-radius: 12px;
+    background: var(--mh-surface);
+  }
+  .url-card-top .url-check {
+    margin: -8px -4px -8px -12px;
+  }
+  .url-batch .btn,
+  .url-selection .btn {
+    min-height: 44px;
+  }
+  .url-batch .form-control {
+    font-size: 16px;
+  }
+}
+@media (max-width: 520px) {
+  .batch-steps {
+    padding: 0 0 10px;
+    font-size: 12px;
+  }
+  .batch-steps li + li::before {
+    margin-inline: 4px;
+  }
+  .url-selection {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    justify-items: start;
+    gap: 4px 8px;
+  }
+  .url-selection .btn {
+    width: 100%;
+  }
+  #urls-selected {
+    justify-self: end;
+  }
+  #batch-summary {
+    display: block;
+    margin: 4px 0;
+  }
 }
 /* 卡片列表只在窄屏出现 */
 .url-cards {

@@ -667,7 +667,8 @@ pub fn urls_body(
         html.push_str("<div class=\"card-body\"><div class=\"empty-state\"><div class=\"empty-state-icon\"><svg class=\"icon\"><use href=\"#icon-link-off\"/></svg></div><div class=\"empty-state-title\">还没有短链</div><div class=\"empty-state-text\">点上面的「新建短链」创建第一条。</div></div></div></div>");
         return html;
     }
-    html.push_str("<div class=\"table-wrap urls-wrap\"><table class=\"table table-hover urls-table\"><colgroup><col class=\"col-id\"><col class=\"col-name\"><col class=\"col-addr\"><col class=\"col-people\"><col class=\"col-target\"><col class=\"col-chain\"><col class=\"col-cats\"><col class=\"col-actions\"></colgroup><thead><tr><th>编号</th><th>名称</th><th>最终访问地址</th><th class=\"th-people\" aria-label=\"今日真人 / 近 7 天真人\"><span>今日真人</span><span>近 7 天真人</span></th><th>目标链接</th><th>链路</th><th>分类</th><th class=\"nowrap\">操作</th></tr></thead><tbody>");
+    html.push_str(include_str!("assets/url-batch.html"));
+    html.push_str("<div class=\"table-wrap urls-wrap\"><table class=\"table table-hover urls-table\"><colgroup><col class=\"col-select\"><col class=\"col-id\"><col class=\"col-name\"><col class=\"col-addr\"><col class=\"col-people\"><col class=\"col-target\"><col class=\"col-chain\"><col class=\"col-cats\"><col class=\"col-actions\"></colgroup><thead><tr><th class=\"td-select\"><span class=\"visually-hidden\">选择</span></th><th>编号</th><th>名称</th><th>最终访问地址</th><th class=\"th-people\" aria-label=\"今日真人 / 近 7 天真人\"><span>今日真人</span><span>近 7 天真人</span></th><th>目标链接</th><th>链路</th><th>分类</th><th class=\"nowrap\">操作</th></tr></thead><tbody>");
     for u in urls {
         let note = u
             .note
@@ -684,6 +685,7 @@ pub fn urls_body(
         let (today, week) = visits.get(&u.id).copied().unwrap_or((0, 0));
         html.push_str(&format!(
             "<tr data-id=\"{id}\" data-name=\"{name_attr}\" data-code=\"{code_attr}\" data-entry=\"{entry_attr}\" data-target=\"{target_attr}\">\
+             <td class=\"td-select\">{checkbox}</td>\
              <td class=\"td-id\"><span class=\"badge bg-blue-lt\">#{id}</span></td>\
              <td class=\"td-name\"><div class=\"url-name\" title=\"{name_attr}\">{name}</div>{note}</td>\
              <td class=\"td-addr\">{short}</td>\
@@ -693,6 +695,7 @@ pub fn urls_body(
              <td class=\"td-cats\">{cats}</td>\
              <td class=\"td-actions\"><div class=\"cell-actions\"><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{id}/edit\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"编辑\" aria-label=\"编辑\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-url\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"删除\" aria-label=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div></td></tr>",
             id = u.id,
+            checkbox = url_checkbox(u),
             name_attr = esc(&u.name),
             code_attr = esc(u.short_code.as_deref().unwrap_or("")),
             entry_attr = esc(&u.entry_domain),
@@ -718,6 +721,15 @@ pub fn urls_body(
     html
 }
 
+fn url_checkbox(url: &UrlView) -> String {
+    format!(
+        r#"<label class="url-check"><input type="checkbox" class="form-check-input" value="{}" aria-label="选择短链 #{} {}" autocomplete="off"></label>"#,
+        url.id,
+        url.id,
+        esc(&url.name)
+    )
+}
+
 /// 窄屏下单条短链的卡片：编号和名称同一行，其余字段各占一行，左边线一致。
 fn url_card(u: &UrlView, today: i64, week: i64) -> String {
     // 没有备注就不生成这一行
@@ -736,7 +748,7 @@ fn url_card(u: &UrlView, today: i64, week: i64) -> String {
         .unwrap_or_default();
     format!(
         "<li class=\"url-card\" data-id=\"{id}\" data-name=\"{name_attr}\" data-code=\"{code_attr}\" data-entry=\"{entry_attr}\" data-target=\"{target_attr}\">\
-         <div class=\"url-card-row url-card-top\"><span class=\"badge bg-blue-lt url-card-id\">#{id}</span><div class=\"url-card-name\" title=\"{name_attr}\">{name}</div>\
+         <div class=\"url-card-row url-card-top\">{checkbox}<span class=\"badge bg-blue-lt url-card-id\">#{id}</span><div class=\"url-card-name\" title=\"{name_attr}\">{name}</div>\
          <div class=\"cell-actions url-card-actions\"><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{id}/edit\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"编辑\" aria-label=\"编辑\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"delete-url\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"删除\" aria-label=\"删除\"><svg class=\"icon\"><use href=\"#icon-trash\"/></svg></button></div></div>\
          {note}\
          <div class=\"url-card-row url-card-addr\">{short}</div>\
@@ -744,6 +756,7 @@ fn url_card(u: &UrlView, today: i64, week: i64) -> String {
          <div class=\"url-card-row url-card-meta\"><div class=\"url-card-chain\">{chain}</div><div class=\"url-card-people\"><span>今日 <b>{today}</b></span><span class=\"people-sep\">/</span><span>近 7 天 <b>{week}</b></span></div></div>\
          <div class=\"url-card-row url-card-cats\">{cats}</div></li>",
         id = u.id,
+        checkbox = url_checkbox(u),
         name_attr = esc(&u.name),
         code_attr = esc(u.short_code.as_deref().unwrap_or("")),
         entry_attr = esc(&u.entry_domain),
@@ -842,7 +855,7 @@ pub fn url_form_body(
 <div class="wide"><label class="form-label">分类</label><div class="form-check-group">{category_checks}</div></div>
 </div>
 {targets_html}
-<div class="form-actions"><button type="submit" class="btn btn-primary"><svg class="icon"><use href="#icon-device-floppy"/></svg>{submit}</button><a class="btn btn-ghost" href="/admin/urls"><svg class="icon"><use href=\"#icon-arrow-left\"/></svg>取消</a></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary"><svg class="icon"><use href="#icon-device-floppy"/></svg>{submit}</button><a class="btn btn-ghost" href="/admin/urls" data-url-cancel><svg class="icon"><use href="#icon-arrow-left"/></svg>取消</a></div>
 </form>
 </div>
 </div>"##,

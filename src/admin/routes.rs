@@ -9,7 +9,7 @@ use tower_sessions::{Expiry, SessionManagerLayer};
 use super::handlers::{self, AppState};
 use super::{
     account, api_docs, api_urls, api_v1, domain_access, key_api, mcp_http, pages, plugin_api,
-    plugins, stats, stats_api, targets_api, update_api,
+    plugins, stats, stats_api, targets_api, update_api, url_batch,
 };
 
 /// 登录后多久不活动就过期，默认七天
@@ -103,6 +103,8 @@ pub fn create_admin_router(state: AppState) -> Router {
             "/admin/api/urls",
             get(handlers::list_urls).post(handlers::create_url),
         )
+        .route("/admin/api/urls/batch/preview", post(url_batch::preview))
+        .route("/admin/api/urls/batch/apply", post(url_batch::apply))
         .route(
             "/admin/api/urls/:id",
             get(handlers::get_url)

@@ -152,8 +152,22 @@ impl Storage {
         Ok(map)
     }
 
+    /// 复核预览与批量写入共用事务，读到的版本发生冲突时整批回滚。
+    pub(crate) fn with_url_transaction<E: From<StorageError>>(
+        &mut self,
+        edit: impl FnOnce(&Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(StorageError::from)?;
+        edit(self)?;
+        tx.commit().map_err(StorageError::from)?;
+        Ok(())
+    }
+
     /// Replace the categories of a URL with exactly this set
-    pub(super) fn set_url_categories(
+    pub(crate) fn set_url_categories(
         &self,
         url_id: i64,
         category_ids: &[i64],

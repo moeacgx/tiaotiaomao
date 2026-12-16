@@ -675,19 +675,19 @@ fn parse_choice<T: std::str::FromStr>(
 
 /// The entry of a short link must be a host of the entry pool: `前缀.入口根域名`, where the
 /// prefix is the one set on that root domain. This is the host the jump flow answers on.
-fn check_entry_domain(storage: &Storage, input: &str) -> Result<String, AdminError> {
+pub(super) fn check_entry_domain(
+    entries: &[RootDomainRecord],
+    input: &str,
+) -> Result<String, AdminError> {
     let entry_domain = input.trim().trim_end_matches('.').to_ascii_lowercase();
     if entry_domain.is_empty() {
         return Err(AdminError::InvalidInput("请选择入口域名".to_string()));
     }
-    let known = storage
-        .list_domains_by_pool(DomainPool::Entry)?
-        .iter()
-        .any(|e| {
-            e.prefix
-                .as_deref()
-                .is_some_and(|p| format!("{}.{}", p, e.root_domain) == entry_domain)
-        });
+    let known = entries.iter().any(|e| {
+        e.prefix
+            .as_deref()
+            .is_some_and(|p| format!("{}.{}", p, e.root_domain) == entry_domain)
+    });
     if !known {
         return Err(AdminError::InvalidInput(format!(
             "入口域名「{}」不在入口池里。入口域名只能是入口池里「前缀.根域名」的形式，请先到域名池添加入口域名，再选择它",
@@ -707,7 +707,8 @@ pub(super) fn validate_url_request(
     let note = validate::clean_note(req.note.as_deref()).map_err(AdminError::InvalidInput)?;
     let transit_layers =
         validate::transit_layers(req.transit_layers).map_err(AdminError::InvalidInput)?;
-    let entry_domain = check_entry_domain(storage, &req.entry_domain)?;
+    let entries = storage.list_domains_by_pool(DomainPool::Entry)?;
+    let entry_domain = check_entry_domain(&entries, &req.entry_domain)?;
     Ok(UrlRecord {
         id,
         name,
