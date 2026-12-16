@@ -1073,7 +1073,9 @@ pub async fn get_switches(
     _auth: Authed,
     State(state): State<AppState>,
 ) -> Result<Json<SwitchesView>, AdminError> {
-    let switches = state.with_core(|core| switches_view(core.storage())).await?;
+    let switches = state
+        .with_core(|core| switches_view(core.storage()))
+        .await?;
     Ok(Json(switches))
 }
 
