@@ -3790,3 +3790,195 @@ textarea.form-control {
     max-width: 140px;
   }
 }
+
+/* 短链列表的单条编辑。Tabler 负责居中、锁定背景和限制正文高度。 */
+.url-edit-modal {
+  --tblr-modal-width: 540px;
+  --tblr-modal-margin: 12px;
+  --edit-gutter: 20px;
+  height: 100dvh;
+  overflow: hidden;
+  font-size: 14px;
+}
+.url-edit-modal [hidden] { display: none !important; }
+.url-edit-modal .modal-dialog {
+  max-width: min(var(--tblr-modal-width), calc(100% - 24px));
+  margin-inline: auto;
+}
+.url-edit-modal .modal-header {
+  padding: 12px 56px 12px var(--edit-gutter);
+  gap: 10px;
+}
+.url-edit-modal .modal-title { flex: none; font-size: 17px; }
+.url-edit-modal #url-edit-address { min-width: 0; font-size: 12px; }
+.url-edit-modal .modal-body {
+  min-height: 0;
+  padding: 16px var(--edit-gutter);
+  scroll-padding-block: 16px;
+  overflow-wrap: anywhere;
+}
+.url-edit-modal .modal-footer {
+  padding: 12px var(--edit-gutter);
+  gap: 10px;
+}
+.url-edit-modal .modal-footer .btn { margin: 0; }
+.url-edit-modal .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.url-edit-modal .form-group { min-width: 0; }
+.url-edit-modal .form-label,
+.url-edit-modal .targets-title { margin-bottom: 4px; font-size: 13px; }
+.url-edit-modal .form-control,
+.url-edit-modal .form-select {
+  min-width: 0;
+  min-height: 36px;
+  padding-block: 6px;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.url-edit-modal .form-feedback,
+.url-edit-modal .target-feedback { color: #b53530; }
+.url-edit-modal [data-save-error]:not(:empty) { margin: 0 0 12px; }
+.url-edit-modal .form-check-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 36px;
+  gap: 6px;
+}
+.url-edit-modal .form-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  margin: 0;
+  max-width: 100%;
+  border: 1px solid var(--tblr-border-color);
+  border-radius: var(--mh-radius-ctl);
+  font-size: 13px;
+  cursor: pointer;
+}
+.url-edit-modal .form-check:has(:checked) {
+  background: var(--mh-primary-tint);
+  border-color: var(--mh-primary);
+  color: var(--mh-primary-hover);
+}
+.url-edit-modal input[type=checkbox] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--mh-primary);
+  cursor: pointer;
+}
+.url-edit-modal .targets-block {
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+}
+.url-edit-modal .targets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.url-edit-modal .targets-head .form-hint,
+.url-edit-modal [data-options] .form-group:not(.wide) .form-hint { display: none; }
+.url-edit-modal .target-add {
+  width: auto;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+}
+.url-edit-modal .target-rows { margin-top: 4px; gap: 10px; }
+.url-edit-modal .target-row {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--mh-text-2);
+  font-size: 13px;
+}
+.url-edit-modal .target-row + .target-row {
+  padding-top: 12px;
+  border-top: 1px dashed var(--tblr-border-color);
+}
+.url-edit-modal .target-row > * { order: 0; }
+.url-edit-modal .target-field { flex-basis: 100%; }
+.url-edit-modal .target-toggle,
+.url-edit-modal .target-weight {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  width: auto;
+  padding: 0;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+}
+.url-edit-modal .target-weight-input {
+  width: 68px;
+  min-height: 30px;
+  padding-block: 3px;
+}
+.url-edit-modal .route-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.url-edit-modal .route-tools button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin: 0;
+}
+.url-edit-modal .target-grip { color: var(--tblr-secondary); }
+.url-edit-modal details {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tblr-border-color);
+}
+.url-edit-modal summary {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+.url-edit-modal summary::-webkit-details-marker { display: none; }
+.url-edit-modal summary:hover,
+.url-edit-modal .target-add:hover { color: var(--mh-primary-hover); background: var(--mh-primary-tint); }
+.url-edit-modal [data-move=up] .icon,
+.url-edit-modal details[open] summary .icon { transform: rotate(180deg); }
+.url-edit-modal [data-options] { padding-top: 10px; }
+.url-edit-modal .form-hint { color: var(--tblr-secondary); font-size: 12px; }
+.url-edit-modal :focus-visible { outline: 2px solid var(--mh-primary); outline-offset: 2px; }
+
+@media (max-width: 555px) {
+  .url-edit-modal { --edit-gutter: 14px; }
+  .url-edit-modal [data-basic] { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .url-edit-modal .form-control,
+  .url-edit-modal .form-select { font-size: 16px; }
+  .url-edit-modal .target-row { gap: 4px 10px; }
+  .url-edit-modal .route-tools { gap: 8px; }
+  .url-edit-modal .route-tools button { width: 44px; height: 44px; }
+  .url-edit-modal .target-toggle,
+  .url-edit-modal .target-add,
+  .url-edit-modal .modal-footer .btn,
+  .url-edit-modal summary { min-height: 44px; }
+}
+@media (max-width: 400px) {
+  .url-edit-modal [data-options] { grid-template-columns: minmax(0, 1fr); }
+  .url-edit-modal .modal-header { flex-wrap: wrap; gap: 2px; }
+  .url-edit-modal #url-edit-address { flex-basis: 100%; }
+}

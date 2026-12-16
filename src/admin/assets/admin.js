@@ -50,7 +50,7 @@
   } catch (e) { /* 忽略 */ }
 
   // ---------- 请求 ----------
-  function api(method, url, body, signal) {
+  function api(method, url, body, signal, keepDraft) {
     var options = { method: method, headers: {}, credentials: 'same-origin' };
     if (signal) { options.signal = signal; }
     if (body !== undefined) {
@@ -61,7 +61,7 @@
       return res.json().catch(function () { return null; }).then(function (data) {
         if (signal && signal.aborted) { throw new Error('请求已取消'); }
         if (res.status === 401) {
-          location.href = '/admin/login';
+          if (!keepDraft) { location.href = '/admin/login'; }
           throw new Error('登录已过期，请重新登录');
         }
         if (!res.ok) {
@@ -362,15 +362,17 @@
     return Promise.resolve(legacyCopy(text));
   }
   function legacyCopy(text) {
+    var focused = document.activeElement;
     var ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
-    document.body.appendChild(ta);
+    ($('.modal.show') || document.body).appendChild(ta);
     ta.select();
     var ok = false;
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
     ta.remove();
+    if (focused) { focused.focus({ preventScroll: true }); }
     return ok;
   }
 
@@ -800,7 +802,8 @@
   }
 
   // ---------- 短链页 ----------
-  function initUrls(openEditor) {
+  function initUrls() {
+    var openEditor = initUrlEditors(updateList);
     var filter = $('#category-filter');
     if (!filter) { return; }
     filter.addEventListener('change', function () {
@@ -812,11 +815,10 @@
     if (!all) { return; }
     var edit = $('#urls-edit');
     var clear = $('#urls-clear');
-    var checks = $$('.url-check input[value]');
     var visible = new Set();
 
     function sync() {
-      checks.forEach(function (check) { check.checked = selected.has(check.value); });
+      $$('.url-check input[value]').forEach(function (check) { check.checked = selected.has(check.value); });
       all.disabled = !visible.size;
       all.checked = selected.size > 0 && selected.size === visible.size;
       all.indeterminate = selected.size > 0 && !all.checked;
@@ -844,11 +846,38 @@
       var ids = Array.from(visible).filter(function (id) { return selected.has(id); }).map(Number);
       if (ids.length) { initUrlBatch(openEditor(edit, location.href), ids, filter.options); }
     });
-    initUrlSearch(function (shown) {
+    var applySearch = initUrlSearch(function (shown) {
       visible = shown;
       selected.forEach(function (id) { if (!shown.has(id)) { selected.delete(id); } });
       sync();
     });
+
+    function updateList(result) {
+      var matches = !filter.value || result.categories.some(function (category) {
+        return String(category.id) === filter.value;
+      });
+      // 两种布局都由保存后的记录渲染，沿用列表里同一时刻的访问人数。
+      var fragments = document.createElement('template');
+      fragments.innerHTML = '<table><tbody>' + result.row_html + '</tbody></table><ul>' + result.card_html + '</ul>';
+      var items = ['tr', '.url-card'].map(function (selector) {
+        var item = selector + '[data-id="' + result.id + '"]';
+        var old = $(item, $('.url-list-card'));
+        var replacement = $(item, fragments.content);
+        if (!old || !replacement) { throw new Error('已保存，请刷新列表查看最新短链'); }
+        return { old: old, replacement: replacement };
+      });
+      items.forEach(function (item) {
+        var old = item.old;
+        var replacement = item.replacement;
+        disposeTooltips(old);
+        if (!matches) { old.remove(); return; }
+        var stats = '.td-people, .url-card-people';
+        $(stats, replacement).replaceWith($(stats, old));
+        old.replaceWith(replacement);
+        initTooltips(replacement);
+      });
+      applySearch();
+    }
   }
 
   // ---------- 短链页：搜索 ----------
@@ -868,10 +897,10 @@
     var input = $('#url-search');
     if (!input) { return; }
     // 宽屏是表格行，窄屏是卡片；两套结构同时存在，只有一套可见
-    var rows = $$('tr[data-id], .url-card[data-id]');
     var count = $('#url-count');
-    var totalCount = new Set(rows.map(function (row) { return row.dataset.id; })).size;
     function apply() {
+      var rows = $$('tr[data-id], .url-card[data-id]', $('.url-list-card'));
+      var totalCount = new Set(rows.map(function (row) { return row.dataset.id; })).size;
       var shown = new Set();
       rows.forEach(function (row) {
         var ok = urlMatch(row.dataset, input.value);
@@ -879,6 +908,7 @@
         if (ok) { shown.add(row.dataset.id); }
       });
       onFilter(shown);
+      $('#urls-empty').hidden = shown.size > 0;
       if (count) {
         count.textContent = (input.value.trim() === '' ? '' : '匹配 ' + shown.size + ' 条 / ') + '共 ' + totalCount + ' 条';
       }
@@ -886,10 +916,11 @@
     input.value = new URLSearchParams(location.search).get('q') || input.value;
     input.addEventListener('input', apply);
     apply();
+    return apply;
   }
 
   // 单条与批量共用原列表。只在打开时挂载独立草稿，取消同步销毁草稿并恢复原节点。
-  function initUrlEditors() {
+  function initUrlEditors(updateList) {
     var content = $('.app-content');
     var heading = $('.page-head h1', content);
     var title = heading.textContent;
@@ -903,8 +934,10 @@
       active = null;
       editor.controller.abort();
       editor.view.remove();
-      content.classList.remove('editing-url');
-      heading.textContent = title;
+      if (!editor.modal) {
+        content.classList.remove('editing-url');
+        heading.textContent = title;
+      }
       history.scrollRestoration = scrollMode;
       var opener = editor.opener;
       if (!opener.getClientRects().length) {
@@ -917,14 +950,26 @@
       window.scrollTo({ top: editor.top, left: editor.left, behavior: 'instant' });
     }
 
-    function openEditor(opener, href) {
-      var view = document.createElement('div');
-      view.className = 'url-editor';
+    function cancelEditor() {
+      history.replaceState(null, '', source);
+      reuseEntry = true;
+      restore();
+    }
+
+    function openEditor(opener, href, Modal) {
+      var view = Modal ? $('#url-editor-template').content.firstElementChild.cloneNode(true) : document.createElement('div');
       var editor = {
         view: view, opener: opener, top: window.scrollY, left: window.scrollX,
         controller: new AbortController(), saving: false,
-        finish: function (message) {
+        finish: function (message, result) {
           if (active !== editor) { return; }
+          if (editor.modal) {
+            updateList(result);
+            editor.saving = false;
+            editor.modal.hide();
+            toast(message);
+            return;
+          }
           flash(message);
           var url = new URL(source);
           var search = $('#url-search');
@@ -941,6 +986,25 @@
       // 显式取消把当前记录改回列表。再次编辑复用它，避免历史里堆积编辑页。
       if (reuseEntry) { history.replaceState({ urlEditor: true }, '', href); }
       else { history.pushState({ urlEditor: true }, '', href); }
+      if (Modal) {
+        $('#url-edit-address', view).textContent = opener.closest('[data-id]').querySelector('.addr-link')?.textContent || '';
+        document.body.append(view);
+        editor.modal = new Modal(view);
+        view.addEventListener('hide.bs.modal', function (event) {
+          if (editor.saving) { event.preventDefault(); }
+        });
+        view.addEventListener('hidden.bs.modal', function () {
+          editor.modal.dispose();
+          if (editor.fromHistory) { restore(); } else { cancelEditor(); }
+        });
+        view.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape' && event.isComposing) { event.stopImmediatePropagation(); }
+        }, true);
+        editor.modal.show(opener);
+        $('.btn-close', view).focus();
+        return editor;
+      }
+      view.className = 'url-editor';
       content.classList.add('editing-url');
       content.append(view);
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -948,9 +1012,7 @@
         if (!event.target.closest('[data-url-cancel]')) { return; }
         event.preventDefault();
         if (editor.saving) { return; }
-        history.replaceState(null, '', source);
-        reuseEntry = true;
-        restore();
+        cancelEditor();
       });
       return editor;
     }
@@ -962,7 +1024,10 @@
           history.pushState({ urlEditor: true }, '', active.opener.href || source);
           return;
         }
-        restore();
+        if (active.modal) {
+          active.fromHistory = true;
+          active.modal.hide();
+        } else { restore(); }
       } else if (event.state && event.state.urlEditor) {
         // 后退已丢弃草稿，前进也只恢复列表地址。
         history.replaceState(null, '', source);
@@ -971,15 +1036,20 @@
     });
     content.addEventListener('click', function (event) {
       var link = event.target.closest('a[href^="/admin/urls/"][href$="/edit"]');
-      if (!link || active || event.defaultPrevented || event.button !== 0 ||
+      if (!link || event.defaultPrevented || event.button !== 0 ||
           event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { return; }
+      if (active) { event.preventDefault(); return; }
+      var Modal = updateList && modalClass();
+      if (updateList && !Modal) { return; }
       event.preventDefault();
-      var editor = openEditor(link, link.href);
-      heading.textContent = '编辑短链';
+      var editor = openEditor(link, link.href, Modal);
       var view = editor.view;
-      view.innerHTML = '<div class="page-toolbar"><span role="status">正在读取短链…</span>' +
-        '<button type="button" class="btn btn-ghost ms-auto" data-url-cancel>返回列表</button></div>';
-      $('button', view).focus({ preventScroll: true });
+      if (!Modal) {
+        heading.textContent = '编辑短链';
+        view.innerHTML = '<div class="page-toolbar"><span role="status">正在读取短链…</span>' +
+          '<button type="button" class="btn btn-ghost ms-auto" data-url-cancel>返回列表</button></div>';
+        $('button', view).focus({ preventScroll: true });
+      }
       fetch(link.href, { mode: 'same-origin', cache: 'no-store', signal: editor.controller.signal })
         .then(function (response) {
           if (response.redirected || !response.ok) { throw new Error('读取短链失败，请返回列表刷新后重试'); }
@@ -991,9 +1061,15 @@
           if (!form || link.pathname !== '/admin/urls/' + form.dataset.id + '/edit') {
             throw new Error('短链信息已变化，请返回列表刷新后重试');
           }
-          view.replaceChildren(...$$('.app-content > :not(.page-head)', doc));
+          if (Modal) { mountUrlDialog(view, form); }
+          else { view.replaceChildren(...$$('.app-content > :not(.page-head)', doc)); }
           initUrlForm(editor);
           initTooltips(view, editor.controller.signal);
+          if (Modal) {
+            $('[role=status]', view).remove();
+            $('[data-fields]', view).hidden = false;
+            $('button[type=submit]', view).disabled = false;
+          }
           $('#u-name', view).focus({ preventScroll: true });
         }).catch(function (error) {
           if (active !== editor) { return; }
@@ -1003,6 +1079,70 @@
         });
     });
     return openEditor;
+  }
+
+  // 只移动独立编辑页表单里的原始控件，保留服务端回填、分类多选和短码操作。
+  function mountUrlDialog(view, form) {
+    var fields = $('[data-fields]', view);
+    var basic = $('[data-basic]', fields);
+    var options = $('[data-options]', fields);
+    var details = $('details', fields);
+    var preview = $('#short-preview', form);
+    var categories = $('.form-check-group', form);
+    var routes = $('#targets-block', form);
+    var title = $('#url-edit-title', view);
+    title.textContent += ' · 编号 #' + form.dataset.id;
+    $('#url-edit-address', view).textContent = $('.addr-link', preview)?.textContent || preview.textContent;
+    var notice = $('.app-content > .alert', form.ownerDocument);
+    if (notice) { fields.prepend(notice); }
+    $$('.form-grid > div', form).forEach(function (group) {
+      group.classList.add('form-group');
+      var control = $('input[id], select[id]', group);
+      if (!control) { return; }
+      $('.form-label', group).htmlFor = control.id;
+      var feedback = $('.form-feedback', group) || document.createElement('div');
+      feedback.className = 'form-feedback';
+      if (!feedback.id) { feedback.id = control.id + '-error'; }
+      control.setAttribute('aria-describedby', feedback.id);
+      group.append(feedback);
+    });
+    var categoryLabel = $('.form-label', categories.parentElement);
+    categoryLabel.id = 'url-category-label';
+    categories.setAttribute('role', 'group');
+    categories.setAttribute('aria-labelledby', categoryLabel.id);
+    categories.parentElement.classList.remove('wide');
+    basic.append($('#u-name', form).parentElement, categories.parentElement);
+    ['u-entry', 'u-layers', 'u-target-mode', 'u-open-mode', 'u-tp', 'u-ep', 'u-exit', 'u-note'].forEach(function (id) {
+      options.append($('#' + id, form).parentElement);
+    });
+    options.append($('#prefix-length-wrap', form), preview.parentElement);
+    $('.targets-head', routes).append($('.target-add', routes));
+    $('.targets-options', routes).remove();
+    $('[data-routes]', fields).append(routes);
+    fields.replaceWith(form);
+    form.replaceChildren(fields);
+    form.autocomplete = 'off';
+    function summary() {
+      var mode = form.elements.target_mode.selectedOptions[0].textContent;
+      var layers = form.elements.transit_layers.value;
+      $('summary span', details).textContent = mode + ' · ' + (layers || '—') + ' 层中转';
+    }
+    summary();
+    form.addEventListener('input', function (event) {
+      var input = event.target;
+      if (input.classList.contains('is-invalid') && !input.closest('.target-row')) {
+        input.classList.remove('is-invalid');
+        input.removeAttribute('aria-invalid');
+        $('.form-feedback', fieldOf(input)).textContent = '';
+      }
+      $('[data-save-error]', form).textContent = '';
+      if (input.name === 'transit_layers' || input.name === 'target_mode') { summary(); }
+    });
+    details.addEventListener('toggle', function () {
+      if (details.open && !$('.is-invalid', details)) {
+        details.scrollIntoView({ block: 'nearest' });
+      }
+    });
   }
 
   // 预览中的名称、分类、地址和高亮片段都按纯文本插入。
@@ -1278,23 +1418,29 @@
     return $('.target-link', row);
   }
 
-  function setTargetRowError(row, message) {
-    var input = targetRowLink(row);
+  function setTargetRowError(row, message, input) {
     var feedback = $('.target-feedback', row);
     row.classList.toggle('is-invalid', !!message);
-    if (input) { input.classList.toggle('is-invalid', !!message); }
+    $$('input', row).forEach(function (field) {
+      field.classList.remove('is-invalid');
+      field.removeAttribute('aria-invalid');
+    });
+    if (message) {
+      input = input || targetRowLink(row);
+      input.classList.add('is-invalid');
+      input.setAttribute('aria-invalid', 'true');
+    }
     if (feedback) { feedback.textContent = message || ''; feedback.hidden = !message; }
   }
 
   // 有启用的线路不是根域名时，随机二级前缀不可选，并说明是哪几条挡住了
-  function refreshPrefixOption(block) {
-    var select = $('#u-open-mode', block);
-    if (!select) { return; }
+  function refreshPrefixOption(form) {
+    var select = form.elements.open_mode;
     var prefixOption = select.querySelector('option[value="prefix"]');
-    var note = $('#prefix-blocked', block);
-    var lengthWrap = $('#prefix-length-wrap', block);
+    var note = $('#prefix-blocked', form);
+    var lengthWrap = $('#prefix-length-wrap', form);
     var blockers = [];
-    targetRows(block).forEach(function (row) {
+    targetRows(form).forEach(function (row) {
       var input = targetRowLink(row);
       var toggle = $('.target-enabled', row);
       if (!input || !toggle || !toggle.checked) { return; }
@@ -1303,7 +1449,7 @@
     });
     if (blockers.length) {
       if (prefixOption) { prefixOption.disabled = true; }
-      if (select.value === 'prefix') { select.value = 'direct'; }
+      if (select.value === 'prefix' && !select.closest('.url-edit-modal')) { select.value = 'direct'; }
       if (note) {
         note.textContent = '这些启用的线路不是根域名，不能加二级前缀：' + blockers.join('、') + '。改成 example.com 这样的根域名，或改用直接打开。';
       }
@@ -1312,6 +1458,9 @@
       if (note) { note.textContent = ''; }
     }
     if (lengthWrap) { lengthWrap.hidden = select.value !== 'prefix'; }
+    var invalid = blockers.length > 0 && select.value === 'prefix';
+    select.classList.toggle('is-invalid', invalid);
+    if (!invalid) { select.removeAttribute('aria-invalid'); }
   }
 
   // ---------- 目标网址：行的增删与拖动 ----------
@@ -1328,35 +1477,68 @@
     return row;
   }
 
-  function initTargetRows(block) {
-    if (!block) { return; }
-    var rows = $('#target-rows', block);
+  function initTargetRows(form, compact) {
+    var rows = $('#target-rows', form);
 
-    block.addEventListener('input', function (e) {
+    function refreshRows() {
+      refreshPrefixOption(form);
+      if (!compact) { return; }
+      targetRows(form).forEach(function (row, index, list) {
+        if (!$('.route-tools', row)) {
+          var tools = $('#url-route-tools').content.firstElementChild.cloneNode(true);
+          var weight = $('.target-weight', row);
+          weight.prepend('权重');
+          tools.append($('.target-grip', row), $('.target-remove', row));
+          $('.target-grip', tools).tabIndex = -1;
+          row.append(weight, tools);
+        }
+        var feedback = $('.target-feedback', row);
+        feedback.id = 'route-error-' + index;
+        targetRowLink(row).setAttribute('aria-describedby', feedback.id);
+        $('.target-weight-input', row).setAttribute('aria-describedby', feedback.id);
+        targetRowLink(row).setAttribute('aria-label', '第 ' + (index + 1) + ' 条目标网址');
+        $('.route-tools', row).hidden = list.length === 1;
+        $('[data-move=up]', row).disabled = index === 0;
+        $('[data-move=down]', row).disabled = index === list.length - 1;
+      });
+    }
+    refreshRows();
+
+    form.addEventListener('input', function (e) {
       if (e.target.classList.contains('target-link') || e.target.classList.contains('target-weight-input')) {
         var row = e.target.closest('.target-row');
         if (row) { setTargetRowError(row, ''); }
-        refreshPrefixOption(block);
+        refreshPrefixOption(form);
       }
     });
-    block.addEventListener('change', function (e) {
-      if (e.target.classList.contains('target-enabled')) { refreshPrefixOption(block); }
-      if (e.target.id === 'u-open-mode') { refreshPrefixOption(block); }
+    form.addEventListener('change', function (e) {
+      if (e.target.classList.contains('target-enabled') || e.target.id === 'u-open-mode') {
+        refreshPrefixOption(form);
+      }
     });
-    block.addEventListener('click', function (e) {
+    form.addEventListener('click', function (e) {
       var add = e.target.closest('[data-action="target-add"]');
       if (add) {
         var row = newTargetRow();
         rows.appendChild(row);
+        refreshRows();
         $('.target-link', row).focus();
-        refreshPrefixOption(block);
+        return;
+      }
+      var move = e.target.closest('[data-move]');
+      if (move) {
+        var line = move.closest('.target-row');
+        if (move.dataset.move === 'up') { line.previousElementSibling.before(line); }
+        else { line.nextElementSibling.after(line); }
+        refreshRows();
+        targetRowLink(line).focus();
         return;
       }
       var remove = e.target.closest('.target-remove');
       if (remove) {
         var current = remove.closest('.target-row');
         if (!current) { return; }
-        if (targetRows(block).length === 1) {
+        if (rows.children.length === 1) {
           // 至少留一行，清空内容而不是删掉
           $('.target-link', current).value = '';
           $('.target-weight-input', current).value = '100';
@@ -1365,13 +1547,15 @@
           delete current.dataset.id;
           setTargetRowError(current, '');
         } else {
+          var neighbor = current.nextElementSibling || current.previousElementSibling;
           current.remove();
+          targetRowLink(neighbor).focus();
         }
-        refreshPrefixOption(block);
+        refreshRows();
       }
     });
 
-    // 拖动排序：按住左侧手柄拖动整行
+    // 拖动整行，保留目标编号、权重和开关。
     var dragged = null;
     rows.addEventListener('dragstart', function (e) {
       var grip = e.target.closest('.target-grip');
@@ -1389,33 +1573,40 @@
       var after = e.clientY > rect.top + rect.height / 2;
       rows.insertBefore(dragged, after ? over.nextSibling : over);
     });
-    rows.addEventListener('dragend', function () {
-      if (dragged) { dragged.classList.remove('dragging'); }
+    function finishDrag() {
+      if (!dragged) { return; }
+      dragged.classList.remove('dragging');
       dragged = null;
-      refreshPrefixOption(block);
+      refreshRows();
+    }
+    rows.addEventListener('drop', function (e) {
+      if (!dragged) { return; }
+      e.preventDefault();
+      finishDrag();
     });
+    rows.addEventListener('dragend', finishDrag);
   }
 
   // 收集目标网址行，校验并拼成请求体
-  function collectTargets(block) {
+  function collectTargets(form) {
     var out = [];
-    var bad = null;
-    targetRows(block).forEach(function (row) {
+    targetRows(form).forEach(function (row) {
+      setTargetRowError(row, '');
       var input = targetRowLink(row);
       var value = input ? input.value.trim() : '';
       if (!value) {
-        if (!bad) { bad = row; setTargetRowError(row, '请填写目标网址，或删掉这一行'); }
+        setTargetRowError(row, '请填写目标网址，或删掉这一行');
         return;
       }
       var message = targetLinkError(value);
       if (message) {
-        if (!bad) { bad = row; setTargetRowError(row, message); }
+        setTargetRowError(row, message);
         return;
       }
       var weightInput = $('.target-weight-input', row);
       var weight = Number(weightInput ? weightInput.value : 100);
       if (!Number.isInteger(weight) || weight < 1 || weight > 1000) {
-        if (!bad) { bad = row; setTargetRowError(row, '权重只能是 1 到 1000 的整数'); }
+        setTargetRowError(row, '权重只能是 1 到 1000 的整数', weightInput);
         return;
       }
       out.push({
@@ -1426,7 +1617,7 @@
         vpn_required: ($('.target-vpn-required', row) || {}).checked
       });
     });
-    return { targets: out, firstInvalid: bad };
+    return out;
   }
 
   function initTargetsPage() {
@@ -1474,15 +1665,64 @@
     });
   }
 
+  function focusUrlError(input) {
+    var details = input.closest('details');
+    if (details) { details.open = true; }
+    input.setAttribute('aria-invalid', 'true');
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: 'center' });
+  }
+
+  // 保存接口的校验消息包含字段名或线路序号。其他错误留在表单内，方便原地重试。
+  function showUrlSaveError(form, error) {
+    var message = error.message || '保存失败，请重试';
+    var route = /^第 (\d+) 条目标网址/.exec(message);
+    if (route || message.startsWith('目标链接')) {
+      var row = targetRows(form)[route ? Number(route[1]) - 1 : 0];
+      if (row) {
+        setTargetRowError(row, message);
+        focusUrlError(targetRowLink(row));
+        return;
+      }
+    }
+    var fieldNames = {
+      '名称': 'name', '备注': 'note', '入口域名': 'entry_domain', '中转层数': 'transit_layers',
+      '打开方式': 'target_mode', '跳转方式': 'open_mode', '随机二级前缀': 'open_mode',
+      '二级前缀长度': 'prefix_length', '中转页面': 'transit_page_override',
+      '出口页面': 'exit_page_override', '出口方式': 'exit_mode'
+    };
+    var label = Object.keys(fieldNames).find(function (name) { return message.startsWith(name); });
+    if (label) {
+      var input = form.elements[fieldNames[label]];
+      setError(input, message);
+      focusUrlError(input);
+      return;
+    }
+    var feedback = $('[data-save-error]', form);
+    feedback.textContent = message;
+    feedback.focus();
+  }
+
   function initUrlForm(editor) {
-    var form = $('#url-form');
+    var form = $('#url-form', editor && editor.view);
     if (!form) { return; }
-    var block = $('#targets-block', form);
-    initTargetRows(block);
-    refreshPrefixOption(block);
+    var compact = !!(editor && editor.modal);
+    var controls = compact ? editor.view : form;
+    initTargetRows(form, compact);
     var id = form.dataset.id;
-    var cancel = $('[data-url-cancel]', form);
-    var button = $('button[type=submit]', form);
+    var cancel = $('[data-url-cancel]', controls);
+    var button = $('button[type=submit]', controls);
+    function saving(on) {
+      busy(button, on);
+      if (editor) { editor.saving = on; }
+      if (compact) {
+        if (on) { editor.view.focus({ preventScroll: true }); }
+        form.inert = on;
+        cancel.disabled = on;
+        $('.btn-close', controls).disabled = on;
+      } else if (on) { cancel.setAttribute('aria-disabled', 'true'); }
+      else { cancel.removeAttribute('aria-disabled'); }
+    }
     if (!editor && id) {
       cancel.addEventListener('click', function (event) {
         event.preventDefault();
@@ -1493,36 +1733,36 @@
       e.preventDefault();
       if (button.disabled) { return; }
       clearErrors(form);
+      $$('[aria-invalid]', form).forEach(function (field) { field.removeAttribute('aria-invalid'); });
+      refreshPrefixOption(form);
       var name = form.elements.name.value.trim();
       var layersText = form.elements.transit_layers.value.trim();
       if (!name) { setError(form.elements.name, '请填写名称'); }
       if (!form.elements.entry_domain.value) { setError(form.elements.entry_domain, '请选择入口域名'); }
       var layers = Number(layersText);
-      if (layersText === '' || !Number.isInteger(layers) || layers < 0) { setError(form.elements.transit_layers, '中转层数必须是 0 或更大的整数'); }
+      if (layersText === '' || !Number.isInteger(layers) || layers < 0 || layers > 2147483647) {
+        setError(form.elements.transit_layers, '中转层数必须是 0 到 2147483647 的整数');
+      }
 
-      var collected = collectTargets(block);
-      if (collected.firstInvalid) {
-        var invalidInput = targetRowLink(collected.firstInvalid);
-        if (invalidInput) { invalidInput.focus(); }
-        return;
-      }
-      if (!collected.targets.length) {
-        toast('至少填一条目标网址', 'err');
-        return;
-      }
-      var prefixLength = 5;
-      if ($('#u-prefix-length')) {
-        prefixLength = Number(form.elements.prefix_length.value);
-        if (!Number.isInteger(prefixLength) || prefixLength < 3 || prefixLength > 8) {
-          setError(form.elements.prefix_length, '前缀长度只能是 3 到 8');
+      var targets = collectTargets(form);
+      var prefix = form.elements.prefix_length;
+      var prefixLength = Number(prefix.value);
+      if (!Number.isInteger(prefixLength) || prefixLength < 3 || prefixLength > 8) {
+        if (compact && form.elements.open_mode.value === 'direct') {
+          // 切回直接打开后，隐藏的无效草稿不覆盖原来的前缀长度。
+          prefixLength = Number(prefix.defaultValue);
+        } else {
+          setError(prefix, '前缀长度只能是 3 到 8');
         }
       }
-      if ($('.is-invalid', form)) { firstInvalid(form); return; }
+      var invalid = $('input.is-invalid, select.is-invalid', form);
+      if (invalid) { focusUrlError(invalid); return; }
+      if (!targets.length) { toast('至少填一条目标网址', 'err'); return; }
 
       var body = {
         name: name,
         // urls.link 跟着第一条目标走，旧代码路径和导出都读它
-        link: collected.targets[0].link,
+        link: targets[0].link,
         note: form.elements.note.value.trim() || null,
         entry_domain: form.elements.entry_domain.value,
         transit_layers: layers,
@@ -1530,25 +1770,25 @@
         transit_page_override: form.elements.transit_page_override.value,
         exit_page_override: form.elements.exit_page_override.value,
         categories: $$('input[name=categories]:checked', form).map(function (c) { return Number(c.value); }),
-        targets: collected.targets,
+        targets: targets,
         target_mode: form.elements.target_mode.value,
         open_mode: form.elements.open_mode.value,
         prefix_length: prefixLength
       };
-      busy(button, true);
-      if (editor) { editor.saving = true; }
-      cancel.setAttribute('aria-disabled', 'true');
-      api(id ? 'PUT' : 'POST', id ? '/admin/api/urls/' + id : '/admin/api/urls', body).then(function (res) {
+      saving(true);
+      api(id ? 'PUT' : 'POST', id ? '/admin/api/urls/' + id : '/admin/api/urls', body, undefined, compact).then(function (res) {
+        if (compact && (!res || !res.success || String(res.id) !== id || !Array.isArray(res.categories))) {
+          throw new Error('未能确认保存结果，请先核对这条短链');
+        }
         var message = (id ? '已保存修改' : '已创建短链') + '，访问地址：' + res.short_url + (res.entry_pooled ? '' : '（请先在域名池完成入口域名的接入验证）');
-        if (editor) { editor.finish(message); return; }
+        if (editor) { editor.finish(message, res); return; }
         flash(message);
         if (id) { location.replace('/admin/urls'); }
         else { location.href = '/admin/urls'; }
       }).catch(function (err) {
-        if (editor) { editor.saving = false; }
-        cancel.removeAttribute('aria-disabled');
-        busy(button, false);
-        fail(err);
+        saving(false);
+        if (compact) { showUrlSaveError(form, err); }
+        else { fail(err); }
       });
     });
   }
@@ -2962,6 +3202,14 @@
   // ---------- Tooltip ----------
   // 用 Tabler 自带的 tooltip（bootstrap.Tooltip）说明图标含义。鼠标悬停和键盘聚焦都显示，
   // 不依赖原生 title 弹窗。
+  function disposeTooltips(root) {
+    var Tooltip = (window.tabler && window.tabler.Tooltip) || (window.bootstrap && window.bootstrap.Tooltip);
+    if (!Tooltip || !Tooltip.getInstance) { return; }
+    $$('[data-bs-toggle="tooltip"]', root).forEach(function (el) {
+      var tooltip = Tooltip.getInstance(el);
+      if (tooltip) { tooltip.dispose(); }
+    });
+  }
   function initTooltips(root, signal) {
     var Tooltip = (window.tabler && window.tabler.Tooltip) || (window.bootstrap && window.bootstrap.Tooltip);
     if (!Tooltip) { return; }
@@ -2995,10 +3243,8 @@
     'api-docs': initApiDocs
   };
   if (inits[page]) { inits[page](); }
-  if (['urls', 'categories', 'targets'].includes(page) && !$('#url-form')) {
-    var openEditor = initUrlEditors();
-    if (page === 'urls') { initUrls(openEditor); }
-  }
+  if (page === 'urls' && !$('#url-form')) { initUrls(); }
+  if (['categories', 'targets'].includes(page)) { initUrlEditors(); }
   if ($('#url-form')) { initUrlForm(); }
   if (page === 'switches') { initSwitches(); }
   if (page === 'plugins') { pluginInitCards(); }

@@ -867,8 +867,13 @@ pub async fn update_url(
     let updated = state
         .with_core(move |core| update_url_view(core.storage_mut(), &public, id, &req))
         .await?;
+    // 编辑只更新短链配置。前端沿用原列表的访问统计，避免为一行重算全站统计。
     Ok(Json(serde_json::json!({
         "success": true,
+        "id": updated.id,
+        "categories": updated.categories,
+        "row_html": super::templates::url_row(&updated, 0, 0),
+        "card_html": super::templates::url_card(&updated, 0, 0),
         "short_code": updated.short_code,
         "short_url": updated.short_url,
         "entry_pooled": updated.entry_pooled,
