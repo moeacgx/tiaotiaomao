@@ -1122,7 +1122,7 @@ pub fn document(origin: &str) -> Value {
         "info": {
             "title": "跳跳猫 TiaoTiaoMao 对外 API",
             "version": crate::update::CURRENT_VERSION,
-            "description": "用密钥调用跳跳猫管理后台的网址接口：新增、查询、修改、删除、更换目标链接、读取访问统计和域名池。\n\n认证：把密钥放在 Authorization: Bearer <密钥> 或 X-API-Key: <密钥>，密钥在后台「API 对接」的「调用密钥」里创建。\n\n权限：urls:read 管列出和查询，urls:write 管新增、修改、删除和更换链接，stats:read 管访问统计，domains:read 管域名池。没有权限返回 403。\n\n错误：统一是 {\"error\":{\"code\":\"...\",\"message\":\"...\"}}。401 unauthorized、403 forbidden、404 not_found、409 conflict、422 invalid、400 bad_json、500 internal。\n\n幂等：写接口可以带 Idempotency-Key（1 到 64 个字符）。同一把密钥、同一个键，24 小时内参数相同会直接返回第一次的结果；参数不同返回 409。\n\n网址编号：就是 urls.id，自增，删除后不补号；短码是另一件事，和编号并存。"
+            "description": "用密钥调用跳跳猫管理后台的网址接口：新增、查询、修改、删除、更换目标链接、读取访问统计和域名池。\n\n认证：把密钥放在 Authorization: Bearer <密钥> 或 X-API-Key: <密钥>，密钥在后台「API 与 MCP」的「调用密钥」里创建。\n\n权限：urls:read 管列出和查询，urls:write 管新增、修改、删除和更换链接，stats:read 管访问统计，domains:read 管域名池。没有权限返回 403。\n\n错误：统一是 {\"error\":{\"code\":\"...\",\"message\":\"...\"}}。401 unauthorized、403 forbidden、404 not_found、409 conflict、422 invalid、400 bad_json、500 internal。\n\n幂等：写接口可以带 Idempotency-Key（1 到 64 个字符）。同一把密钥、同一个键，24 小时内参数相同会直接返回第一次的结果；参数不同返回 409。\n\n网址编号：就是 urls.id，自增，删除后不补号；短码是另一件事，和编号并存。"
         },
         "servers": [{"url": origin, "description": "本站后台地址"}],
         "tags": [

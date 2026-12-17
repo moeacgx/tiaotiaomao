@@ -3199,7 +3199,7 @@ textarea.form-control {
   letter-spacing: 0.02em;
 }
 
-/* ========== MCP 管理 ========== */
+/* ========== API 与 MCP ========== */
 
 .mcp-tabs {
   display: flex;
@@ -3226,8 +3226,82 @@ textarea.form-control {
   color: var(--mh-primary);
   border-bottom-color: var(--mh-primary);
 }
-.mcp-pane[hidden] {
-  display: none;
+.integrations [hidden] {
+  display: none !important;
+}
+.integrations {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  --mh-text-3: #596579;
+}
+.integrations .code-block,
+.integrations .code-block code {
+  white-space: pre-wrap;
+}
+.integrations .mcp-tab,
+.guide-links a {
+  text-decoration: none;
+}
+.integrations :focus-visible {
+  outline: 2px solid var(--mh-primary);
+  outline-offset: 2px;
+}
+.guide-links,
+.key-row,
+.key-picker,
+.key-actions,
+.key-access,
+.key-permissions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.guide-links {
+  margin-bottom: 16px;
+}
+.guide-links a {
+  padding: 7px 12px;
+  border-radius: var(--mh-radius-ctl);
+  color: var(--mh-text-2);
+  font-weight: 600;
+}
+.guide-links a:is(:hover, .active) {
+  color: var(--mh-primary-hover);
+  background: var(--mh-primary-tint);
+}
+.key-row, .key-picker {
+  gap: 12px;
+}
+.key-row + .key-row {
+  border-top: 1px solid var(--mh-line);
+}
+.key-info {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.key-info .key-access {
+  margin: 8px 0 4px;
+}
+.key-access {
+  color: var(--mh-text-2);
+  font-size: 13px;
+}
+.key-picker select {
+  width: min(260px, 100%);
+}
+.integrations .form-select,
+.mcp-step > div,
+.integrations .alert-content {
+  min-width: 0;
+}
+.integrations .page-toolbar {
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.integrations .calls-pager {
+  flex-wrap: wrap;
 }
 
 .mcp-connect {
@@ -3344,20 +3418,11 @@ textarea.form-control {
   color: var(--mh-text-3);
   word-break: break-word;
 }
-/* 密钥表：权限徽章和操作按钮都不换行，按钮横排 */
-.nowrap-badges,
-.mcp-keys-table td:last-child,
-.mcp-keys-table th:last-child {
-  white-space: nowrap;
-}
-.mcp-keys-table td:last-child .cell-actions {
-  flex-wrap: nowrap;
-}
-.mcp-keys-table .cell-actions .btn {
-  padding: 4px 8px;
-}
-.mcp-tools-table code {
-  white-space: nowrap;
+.integrations .table :is(th, td, code),
+.integrations .api-rules code,
+.integrations .api-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .mcp-tools-table .params {
   display: flex;
@@ -3368,6 +3433,44 @@ textarea.form-control {
 @media (max-width: 991.98px) {
   .mcp-connect {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .integrations .table,
+  .integrations tbody,
+  .integrations tr {
+    display: block;
+  }
+  .integrations thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .integrations tr {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--mh-line);
+  }
+  .integrations tbody td {
+    display: grid;
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    gap: 4px 8px;
+    justify-items: start;
+    padding: 5px 0;
+    border: 0;
+  }
+  .integrations tbody td::before {
+    content: attr(data-label);
+    grid-row: 1 / span 3;
+    font-family: var(--tblr-font-sans-serif, sans-serif);
+    color: var(--mh-text-3);
+  }
+  .integrations td[colspan] {
+    display: block;
+  }
+  .integrations .param-chip,
+  .integrations td > * {
+    min-width: 0;
+    max-width: 100%;
   }
 }
 
@@ -3611,8 +3714,19 @@ textarea.form-control {
 }
 
 @media (max-width: 640px) {
+  .mcp-tabs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+    text-align: center;
+  }
+  .integrations :is(.btn, .form-select, .form-control, .mcp-client-tab, .code-tab, .guide-links a) {
+    min-height: 44px;
+  }
+  .integrations .guide-links a {
+    padding: 11px 8px;
+  }
   .mcp-tab {
-    padding: 9px 11px;
+    padding: 12px 4px;
     font-size: 13px;
   }
   .api-endpoint summary {
@@ -3629,6 +3743,12 @@ textarea.form-control {
   .api-copy-actions .btn {
     width: 100%;
     justify-content: center;
+  }
+}
+
+@media (max-width: 380px) {
+  .mcp-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

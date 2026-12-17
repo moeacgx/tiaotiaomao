@@ -80,7 +80,8 @@ pub fn create_admin_router(state: AppState) -> Router {
             "/admin/api/account/password",
             put(account::change_password).post(account::reject_form),
         )
-        .route("/admin/api", get(pages::api_docs_page))
+        .route("/admin/api-mcp", get(pages::integrations))
+        .route("/admin/api", get(pages::integrations))
         .route("/admin/integrations", get(pages::integrations))
         // Domain pools
         .route(

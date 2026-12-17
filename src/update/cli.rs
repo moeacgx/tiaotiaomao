@@ -46,7 +46,7 @@ update 的选项：
 
 mcp 的选项：
   --url      后台地址，例如 http://127.0.0.1:3000（也可用环境变量 TIAOTIAOMAO_API_URL）
-  --token    API 密钥，在后台「MCP 管理」页创建（也可用环境变量 TIAOTIAOMAO_API_TOKEN）
+  --token    调用密钥，在后台「API 与 MCP」页创建（也可用环境变量 TIAOTIAOMAO_API_TOKEN）
 
 环境变量 TIAOTIAOMAO_UPDATE_DISABLE=1 可关闭内置更新。
 旧的 MULTIHOP_ 前缀仍然可用，例如 MULTIHOP_UPDATE_DISABLE、MULTIHOP_API_TOKEN，用到时启动日志会提示改名。

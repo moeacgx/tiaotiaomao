@@ -250,7 +250,8 @@ async fn keys_are_shown_once_and_can_be_disabled_and_deleted() {
     assert!(!list.text.contains(&key) && !list.text.contains("key_hash"));
     let page = app.get("/admin/integrations").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.text.contains("MCP 管理") && !page.text.contains(&key));
+    assert!(page.text.contains("API 与 MCP") && !page.text.contains(&key));
+    assert!(page.text.contains(&format!("Claude Code · #{id}")));
     assert!(list.json()[0]["last_used_at"].is_null());
 
     let ok = api(&app, Method::GET, "/api/v1/urls", &key, None).await;

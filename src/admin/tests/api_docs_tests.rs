@@ -97,18 +97,20 @@ async fn the_page_needs_login_and_shows_the_four_main_tabs() {
 
     let page = app.send(Method::GET, "/admin/api", None, true).await;
     assert_eq!(page.status, StatusCode::OK);
-    for tab in ["接入说明", "接口参考", "常见场景", "在线试用"] {
-        assert!(page.text.contains(tab), "missing tab {tab}");
+    for section in ["keys", "api", "mcp", "calls"] {
+        assert!(page.text.contains(&format!("data-section=\"{section}\"")));
     }
-    for tab in ["start", "reference", "scenarios", "try", "keys", "calls"] {
-        assert!(
-            page.text.contains(&format!("data-mcp-tab=\"{tab}\"")),
-            "missing pane {tab}"
-        );
+    for guide in ["start", "reference", "scenarios", "try", "connect", "tools"] {
+        assert!(page.text.contains(&format!("data-guide=\"{guide}\"")));
     }
     assert!(page.text.contains("/api/v1/openapi.json"));
-    assert!(page.text.contains("用完请关闭页面，密钥不会被保存"));
-    assert!(page.text.contains("这里创建的密钥同时可用于 API 和 MCP"));
+    assert!(page.text.contains("请手动粘贴密钥"));
+    assert!(page.text.contains("每把密钥同时支持 API 和 MCP"));
+    let unified = app.send(Method::GET, "/admin/api-mcp", None, true).await;
+    assert_eq!(unified.status, StatusCode::OK);
+    for id in ["key-form", "key-plain", "calls-rows", "try-key"] {
+        assert_eq!(unified.text.matches(&format!("id=\"{id}\"")).count(), 1);
+    }
 }
 
 #[tokio::test]

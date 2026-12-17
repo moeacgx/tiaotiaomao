@@ -136,7 +136,7 @@ impl Caller {
             StatusCode::FORBIDDEN,
             "forbidden",
             format!(
-                "这把密钥没有「{}」权限。请在后台「MCP 管理」的「调用密钥」里新建带这项权限的密钥",
+                "这把密钥没有「{}」权限。请在后台「API 与 MCP」的「调用密钥」里新建带这项权限的密钥",
                 permission
             ),
         ))
