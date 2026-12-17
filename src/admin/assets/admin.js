@@ -806,30 +806,61 @@
     var openEditor = initUrlEditors(updateList);
     var filter = $('#category-filter');
     if (!filter) { return; }
-    filter.addEventListener('change', function () {
-      clearSelection();
-      location.href = '/admin/urls' + (filter.value ? '?category=' + encodeURIComponent(filter.value) : '');
-    });
-    var selected = new Set();
+    var list = $('.url-list-card');
+    var mode = $('#urls-mode');
     var all = $('#urls-all');
-    if (!all) { return; }
     var edit = $('#urls-edit');
-    var clear = $('#urls-clear');
+    var selecting = false;
+    var selected = new Set();
     var visible = new Set();
 
     function sync() {
-      $$('.url-check input[value]').forEach(function (check) { check.checked = selected.has(check.value); });
+      $$('.url-check input[value]', list).forEach(function (check) { check.checked = selected.has(check.value); });
       all.disabled = !visible.size;
       all.checked = selected.size > 0 && selected.size === visible.size;
       all.indeterminate = selected.size > 0 && !all.checked;
       $('#urls-selected').textContent = '已选 ' + selected.size + ' 条';
-      edit.disabled = clear.disabled = !selected.size;
+      edit.disabled = !selected.size;
     }
-    function clearSelection() {
+    function setSelecting(on) {
+      var top = window.scrollY;
+      selecting = on;
       selected.clear();
-      if (all) { sync(); }
+      list.classList.toggle('is-selecting', on);
+      mode.setAttribute('aria-pressed', String(on));
+      $('span', mode).textContent = on ? '退出多选' : '多选';
+      $('#urls-create').hidden = on;
+      $('.url-selection', list).hidden = edit.hidden = !on;
+      sync();
+      mode.focus({ preventScroll: true });
+      window.scrollTo({ top: top, behavior: 'instant' });
     }
-    $('.url-list-card').addEventListener('change', function (event) {
+    mode.addEventListener('click', function () { setSelecting(!selecting); });
+    document.addEventListener('keydown', function (event) {
+      if (!selecting || event.key !== 'Escape' || event.isComposing || event.repeat || event.defaultPrevented) { return; }
+      if (event.target.closest('.modal') || $('.modal.show')) { return; }
+      event.preventDefault();
+      // 批量编辑期间复用返回按钮的取消逻辑，保存时按钮已禁用。
+      var cancel = $('.url-editor [data-url-cancel]');
+      if (cancel) { cancel.click(); return; }
+      setSelecting(false);
+    });
+    filter.addEventListener('change', function () {
+      var url = new URL('/admin/urls', location.origin);
+      if (filter.value) { url.searchParams.set('category', filter.value); }
+      var query = $('#url-search').value;
+      if (query) { url.searchParams.set('q', query); }
+      selected.clear();
+      sync();
+      location.href = url.href;
+    });
+    list.addEventListener('click', function (event) {
+      if (!selecting || event.defaultPrevented || event.target.closest('a, button, input, label, [data-bs-toggle]')) { return; }
+      var row = event.target.closest('tr[data-id], .url-card[data-id]');
+      if (row && visible.has(row.dataset.id)) { $('.url-check input', row).click(); }
+    });
+    list.addEventListener('change', function (event) {
+      if (!selecting) { return; }
       var check = event.target;
       if (check === all) {
         selected = all.checked ? new Set(visible) : new Set();
@@ -837,10 +868,6 @@
         if (check.checked) { selected.add(check.value); } else { selected.delete(check.value); }
       } else { return; }
       sync();
-    });
-    clear.addEventListener('click', function () {
-      clearSelection();
-      all.focus();
     });
     edit.addEventListener('click', function () {
       var ids = Array.from(visible).filter(function (id) { return selected.has(id); }).map(Number);
@@ -861,7 +888,7 @@
       fragments.innerHTML = '<table><tbody>' + result.row_html + '</tbody></table><ul>' + result.card_html + '</ul>';
       var items = ['tr', '.url-card'].map(function (selector) {
         var item = selector + '[data-id="' + result.id + '"]';
-        var old = $(item, $('.url-list-card'));
+        var old = $(item, list);
         var replacement = $(item, fragments.content);
         if (!old || !replacement) { throw new Error('已保存，请刷新列表查看最新短链'); }
         return { old: old, replacement: replacement };
@@ -908,6 +935,7 @@
         if (ok) { shown.add(row.dataset.id); }
       });
       onFilter(shown);
+      $$('.urls-wrap, .url-cards').forEach(function (layout) { layout.hidden = !shown.size; });
       $('#urls-empty').hidden = shown.size > 0;
       if (count) {
         count.textContent = (input.value.trim() === '' ? '' : '匹配 ' + shown.size + ' 条 / ') + '共 ' + totalCount + ' 条';
@@ -1208,9 +1236,8 @@
 
   function initUrlBatch(editor, ids, categories) {
     var root = editor.view;
-    var steps = $('.url-list-card .batch-steps').cloneNode(true);
-    root.append(steps);
     root.append($('#url-batch-template').content.cloneNode(true));
+    var steps = $('.batch-steps', root);
     $('#batch-selection', root).textContent = '已选 ' + ids.length + ' 条短链';
     $('#batch-title', root).focus({ preventScroll: true });
     var options = $('#batch-options', root);
@@ -1303,7 +1330,7 @@
       timer = setTimeout(function () {
         pending = new AbortController();
         var signal = pending.signal;
-        api('POST', '/admin/api/urls/batch/preview', { ids: ids, rule: rule }, signal).then(function (result) {
+        api('POST', '/admin/api/urls/batch/preview', { ids: ids, rule: rule }, signal, true).then(function (result) {
           if (signal.aborted) { return; }
           summary.textContent = drawBatchChanges(changes, result.changes, rule, ids.length);
           issues.textContent = result.issues.join('\n');
@@ -1363,7 +1390,7 @@
       if (JSON.stringify(readRule()) !== JSON.stringify(confirmation.batch.rule)) { preview(); return; }
       saving(true);
       step(3);
-      api('POST', '/admin/api/urls/batch/apply', confirmation).then(function (result) {
+      api('POST', '/admin/api/urls/batch/apply', confirmation, undefined, true).then(function (result) {
         if (!result || result.updated !== confirmation.batch.ids.length) {
           throw new Error('无法确认保存结果，请刷新列表核对');
         }

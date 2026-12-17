@@ -657,17 +657,19 @@ pub fn urls_body(
          <div class=\"urls-toolbar-filters\"><label class=\"page-toolbar-label\" for=\"category-filter\">分类筛选：</label><select id=\"category-filter\" class=\"form-select urls-filter-select\">{}</select>\
          <input type=\"search\" id=\"url-search\" class=\"form-control url-search\" placeholder=\"搜索编号、名称、短码或目标网址\" aria-label=\"搜索短链\" autocomplete=\"off\"></div>\
          <div class=\"urls-toolbar-actions\"><span class=\"page-toolbar-sub\" id=\"url-count\">共 {} 条</span>\
-         <a class=\"btn btn-primary\" href=\"/admin/urls/new\"><svg class=\"icon\"><use href=\"#icon-plus\"/></svg>新建短链</a></div></div>",
+         <button type=\"button\" class=\"btn btn-ghost\" id=\"urls-mode\" aria-pressed=\"false\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#icon-circle-check\"/></svg><span>多选</span></button>\
+         <a class=\"btn btn-primary\" id=\"urls-create\" href=\"/admin/urls/new\"><svg class=\"icon\"><use href=\"#icon-plus\"/></svg>新建短链</a>\
+         <button type=\"button\" class=\"btn btn-primary\" id=\"urls-edit\" hidden disabled>批量编辑</button></div></div>",
         options,
         urls.len()
     );
     html.push_str("<div class=\"card url-list-card\">");
+    html.push_str(include_str!("assets/url-batch.html"));
     if urls.is_empty() {
-        html.push_str("<div class=\"card-body\"><div class=\"empty-state\"><div class=\"empty-state-icon\"><svg class=\"icon\"><use href=\"#icon-link-off\"/></svg></div><div class=\"empty-state-title\">还没有短链</div><div class=\"empty-state-text\">点上面的「新建短链」创建第一条。</div></div></div></div>");
+        html.push_str("<div class=\"card-body\"><div id=\"urls-empty\" class=\"empty-state\"><div class=\"empty-state-icon\"><svg class=\"icon\"><use href=\"#icon-link-off\"/></svg></div><div class=\"empty-state-title\">还没有短链</div><div class=\"empty-state-text\">点上面的「新建短链」创建第一条。</div></div></div></div>");
         return html;
     }
-    html.push_str(include_str!("assets/url-batch.html"));
-    html.push_str("<div class=\"table-wrap urls-wrap\"><table class=\"table table-hover urls-table\"><colgroup><col class=\"col-select\"><col class=\"col-id\"><col class=\"col-name\"><col class=\"col-addr\"><col class=\"col-people\"><col class=\"col-target\"><col class=\"col-chain\"><col class=\"col-cats\"><col class=\"col-actions\"></colgroup><thead><tr><th class=\"td-select\"><span class=\"visually-hidden\">选择</span></th><th>编号</th><th>名称</th><th>最终访问地址</th><th class=\"th-people\" aria-label=\"今日真人 / 近 7 天真人\"><span>今日真人</span><span>近 7 天真人</span></th><th>目标链接</th><th>链路</th><th>分类</th><th class=\"nowrap\">操作</th></tr></thead><tbody>");
+    html.push_str("<div class=\"table-wrap urls-wrap\"><table class=\"table table-hover urls-table\"><colgroup><col class=\"col-select\"><col class=\"col-id\"><col class=\"col-name\"><col class=\"col-addr\"><col class=\"col-people\"><col class=\"col-target\"><col class=\"col-chain\"><col class=\"col-cats\"><col class=\"col-actions\"></colgroup><thead><tr><th class=\"td-select\"><span class=\"visually-hidden\">选择</span></th><th>编号</th><th>名称</th><th>最终访问地址</th><th class=\"th-people\" aria-label=\"今日真人 / 近 7 天真人\"><span>今日真人</span><span>近 7 天真人</span></th><th>目标链接</th><th>链路</th><th>分类</th><th class=\"td-actions nowrap\">操作</th></tr></thead><tbody>");
     for u in urls {
         let (today, week) = visits.get(&u.id).copied().unwrap_or((0, 0));
         html.push_str(&url_row(u, today, week));

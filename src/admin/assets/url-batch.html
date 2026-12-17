@@ -1,16 +1,14 @@
-<ol class="batch-steps" aria-label="批量修改流程">
-  <li aria-current="step">勾选短链</li>
-  <li>批量编辑</li>
-  <li>核对变更</li>
-  <li>应用修改</li>
-</ol>
-<div class="card-header url-selection">
+<div class="card-header url-selection" hidden>
   <label class="url-check"><input type="checkbox" class="form-check-input" id="urls-all" autocomplete="off">全选本页</label>
   <strong id="urls-selected" role="status">已选 0 条</strong>
-  <button type="button" class="btn btn-link ms-auto" id="urls-clear" disabled>取消选择</button>
-  <button type="button" class="btn btn-primary" id="urls-edit" disabled>批量编辑</button>
 </div>
 <template id="url-batch-template">
+  <ol class="batch-steps" aria-label="批量修改流程">
+    <li>勾选短链</li>
+    <li aria-current="step">批量编辑</li>
+    <li>核对变更</li>
+    <li>应用修改</li>
+  </ol>
   <section class="card url-batch" aria-labelledby="batch-title">
     <div class="card-header">
       <h2 class="card-title" id="batch-title" tabindex="-1">批量编辑</h2>
