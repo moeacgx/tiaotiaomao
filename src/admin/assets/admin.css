@@ -849,7 +849,15 @@ textarea.form-control {
 .urls-wrap {
   overflow-x: visible;
 }
-/* 勾选列留出触控宽度，其余列按比例分配，长内容省略。 */
+/* 浏览和多选共用一张表。隐藏整列后，最终访问地址占用余下宽度。 */
+.url-list-card:not(.is-selecting) :is(.col-select, .td-select, .url-card-top .url-check),
+.url-list-card.is-selecting :is(.col-actions, .td-actions, .url-card-actions, .empty-state-text),
+#urls-mode[aria-pressed="true"] .icon {
+  display: none;
+}
+.url-list-card.is-selecting :is(tr, .url-card)[data-id] {
+  cursor: pointer;
+}
 .urls-table {
   table-layout: fixed;
   width: 100%;
@@ -868,9 +876,6 @@ textarea.form-control {
 }
 .urls-table col.col-name {
   width: 11%;
-}
-.urls-table col.col-addr {
-  width: calc(30% - 44px);
 }
 .urls-table col.col-people {
   width: 10%;
@@ -921,9 +926,6 @@ textarea.form-control {
   }
   .urls-table col.col-id {
     width: 54px;
-  }
-  .urls-table col.col-addr {
-    width: calc(35% - 98px);
   }
 }
 .url-name {
@@ -1076,8 +1078,7 @@ textarea.form-control {
   cursor: default;
 }
 
-/* 筛选栏：筛选条件一组，「共 N 条」和「新建短链」一组。宽度够就并排，不够就整行落下，
-   新建按钮永远和条数在同一行、靠右，不再孤零零占一行。 */
+/* 筛选条件和操作区分组，窄屏时操作区另起一行。 */
 .urls-toolbar {
   justify-content: space-between;
 }
@@ -1105,9 +1106,19 @@ textarea.form-control {
   gap: 12px;
   margin-left: auto;
 }
+.urls-toolbar .urls-toolbar-actions {
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#url-count {
+  margin-right: auto;
+}
 
 /* 短链多选和变更预览 */
 .app-content.editing-url > :not(.page-head):not(.url-editor),
+.urls-toolbar [hidden],
 .url-list-card [hidden],
 .url-batch [hidden] {
   display: none !important;
@@ -1116,14 +1127,11 @@ textarea.form-control {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  padding: 12px 16px 0;
+  padding: 0 0 12px;
   margin: 0;
   list-style: none;
   color: var(--mh-text-2);
   font-size: 13px;
-}
-.url-editor > .batch-steps {
-  padding: 0 0 12px;
 }
 .batch-steps li + li::before {
   content: '→';
@@ -1141,7 +1149,9 @@ textarea.form-control {
   color: var(--mh-text-2);
   font-size: 14px;
 }
-#urls-selected {
+.url-list-card .url-selection {
+  padding-block: 6px;
+  background: var(--mh-primary-tint);
   color: var(--mh-primary-hover);
 }
 .url-check,
@@ -1162,13 +1172,13 @@ textarea.form-control {
   cursor: pointer;
 }
 .url-check input:focus-visible,
-.url-selection button:focus-visible,
+.urls-toolbar .btn:focus-visible,
 .url-batch :is(button, input, select):focus-visible {
   outline: 2px solid var(--mh-primary);
   outline-offset: 2px;
 }
-.urls-table tr:has(.url-check :checked) td,
-.url-card:has(.url-check :checked) {
+.is-selecting .urls-table tr:has(.url-check :checked) td,
+.is-selecting .url-card:has(.url-check :checked) {
   background: var(--mh-primary-tint);
 }
 .url-batch fieldset {
@@ -1265,13 +1275,12 @@ textarea.form-control {
   .url-selection {
     margin-bottom: 12px;
     border-radius: 12px;
-    background: var(--mh-surface);
   }
   .url-card-top .url-check {
     margin: -8px -4px -8px -12px;
   }
   .url-batch .btn,
-  .url-selection .btn {
+  .urls-toolbar .btn {
     min-height: 44px;
   }
   .url-batch .form-control {
@@ -1286,17 +1295,14 @@ textarea.form-control {
   .batch-steps li + li::before {
     margin-inline: 4px;
   }
-  .url-selection {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    justify-items: start;
-    gap: 4px 8px;
+  .urls-toolbar {
+    padding: 12px;
   }
-  .url-selection .btn {
-    width: 100%;
+  .urls-toolbar .btn {
+    padding-inline: 10px;
   }
   #urls-selected {
-    justify-self: end;
+    margin-left: auto;
   }
   #batch-summary {
     display: block;
@@ -1481,7 +1487,7 @@ textarea.form-control {
   }
 }
 
-/* 筛选栏在窄屏上下排：下拉和搜索框各占一整行，条数和新建按钮同一行 */
+/* 筛选栏在窄屏上下排，下拉和搜索框各占一整行 */
 @media (max-width: 640px) {
   .urls-toolbar-filters,
   .urls-toolbar-actions {
@@ -1500,8 +1506,13 @@ textarea.form-control {
     justify-content: space-between;
     margin-left: 0;
   }
-  .urls-toolbar-actions .btn {
+  .targets-toolbar .urls-toolbar-actions .btn {
     margin-left: auto;
+  }
+}
+@media (max-width: 400px) {
+  #url-count {
+    display: none;
   }
 }
 
