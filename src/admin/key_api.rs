@@ -63,6 +63,13 @@ fn check_permissions(requested: Option<Vec<String>>) -> Result<Vec<String>, Admi
     Ok(ordered)
 }
 
+fn check_expiry(expires_at: Option<i64>) -> Result<(), AdminError> {
+    if expires_at.is_some_and(|at| at <= crate::stats::now_unix()) {
+        return Err(AdminError::InvalidInput("过期时间必须晚于现在".to_string()));
+    }
+    Ok(())
+}
+
 pub async fn create_key(
     _auth: Authed,
     State(state): State<AppState>,
@@ -71,9 +78,7 @@ pub async fn create_key(
     let name = validate::name(&req.name, "密钥名称").map_err(AdminError::InvalidInput)?;
     let permissions = check_permissions(req.permissions)?;
     let expires_at = req.expires_at;
-    if expires_at.is_some_and(|at| at <= crate::stats::now_unix()) {
-        return Err(AdminError::InvalidInput("过期时间必须晚于现在".to_string()));
-    }
+    check_expiry(expires_at)?;
     let (record, key) = state
         .with_core(move |core| {
             Ok(core
@@ -90,6 +95,59 @@ pub async fn create_key(
         "created_at": record.created_at,
         "key": key,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateKeyRequest {
+    name: Option<String>,
+    permissions: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "read_expiry")]
+    expires_at: Option<Option<i64>>,
+}
+
+// 只有请求明确包含 expires_at 时才进入这里，JSON null 表示改为长期有效。
+fn read_expiry<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(deserializer).map(Some)
+}
+
+pub async fn update_key(
+    _auth: Authed,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<UpdateKeyRequest>,
+) -> Result<Json<Value>, AdminError> {
+    let name = req
+        .name
+        .as_deref()
+        .map(|name| validate::name(name, "密钥名称"))
+        .transpose()
+        .map_err(AdminError::InvalidInput)?;
+    let permissions = req
+        .permissions
+        .map(|list| check_permissions(Some(list)))
+        .transpose()?;
+    if let Some(expiry) = req.expires_at {
+        check_expiry(expiry)?;
+    } else if name.is_none() && permissions.is_none() {
+        return Err(AdminError::InvalidInput("请选择要修改的内容".to_string()));
+    }
+    let found = state
+        .with_core(move |core| {
+            Ok(core.storage_mut().update_api_key(
+                id,
+                name.as_deref(),
+                permissions.as_deref(),
+                req.expires_at,
+            )?)
+        })
+        .await?;
+    if !found {
+        return Err(AdminError::InvalidInput(KEY_GONE.to_string()));
+    }
+    Ok(Json(json!({ "success": true })))
 }
 
 #[derive(Debug, Deserialize)]

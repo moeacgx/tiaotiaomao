@@ -80,7 +80,8 @@ pub fn create_admin_router(state: AppState) -> Router {
             "/admin/api/account/password",
             put(account::change_password).post(account::reject_form),
         )
-        .route("/admin/api", get(pages::api_docs_page))
+        .route("/admin/api-mcp", get(pages::integrations))
+        .route("/admin/api", get(pages::integrations))
         .route("/admin/integrations", get(pages::integrations))
         // Domain pools
         .route(
@@ -199,7 +200,10 @@ pub fn create_admin_router(state: AppState) -> Router {
             "/admin/api/keys",
             get(key_api::list_keys).post(key_api::create_key),
         )
-        .route("/admin/api/keys/:id", delete(key_api::delete_key))
+        .route(
+            "/admin/api/keys/:id",
+            delete(key_api::delete_key).patch(key_api::update_key),
+        )
         .route("/admin/api/keys/:id/disabled", put(key_api::set_disabled))
         // Call log of the public API and the remote MCP (metadata only)
         .route("/admin/api/calls", get(key_api::list_calls))

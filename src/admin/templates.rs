@@ -39,7 +39,7 @@ pub fn esc(input: &str) -> String {
     out
 }
 
-const MENU: [(&str, &str, &str, &str); 12] = [
+const MENU: [(&str, &str, &str, &str); 11] = [
     ("dashboard", "/admin/dashboard", "概览", "layout-dashboard"),
     ("domains", "/admin/domains", "域名池", "world"),
     ("urls", "/admin/urls", "短链", "link"),
@@ -55,8 +55,7 @@ const MENU: [(&str, &str, &str, &str); 12] = [
         "Cloudflare",
         "brand-cloudflare",
     ),
-    ("api-docs", "/admin/api", "API 对接", "api"),
-    ("integrations", "/admin/integrations", "MCP 管理", "key"),
+    ("integrations", "/admin/api-mcp", "API 与 MCP", "key"),
 ];
 
 /// The page frame: white sidebar + content

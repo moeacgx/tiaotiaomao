@@ -136,7 +136,7 @@ impl Caller {
             StatusCode::FORBIDDEN,
             "forbidden",
             format!(
-                "这把密钥没有「{}」权限。请在后台「MCP 管理」的「调用密钥」里新建带这项权限的密钥",
+                "这把密钥没有「{}」权限。请在后台「API 与 MCP」的「调用密钥」里新建带这项权限的密钥",
                 permission
             ),
         ))
@@ -256,6 +256,10 @@ async fn run_once(
     next: Next,
 ) -> Response {
     use axum::body::{to_bytes, Body};
+    // 编辑密钥撤销写权限后，重试也必须遵守当前授权。
+    if let Err(error) = caller.require(crate::mcp::tools::WRITE_URLS) {
+        return error.into_response();
+    }
     let _one_at_a_time = REPLAY_LOCK.lock().await;
     let (parts, body) = req.into_parts();
     let Ok(bytes) = to_bytes(body, MAX_BODY).await else {

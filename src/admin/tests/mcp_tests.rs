@@ -160,6 +160,93 @@ async fn a_key_without_the_permission_is_refused_with_403() {
 }
 
 #[tokio::test]
+async fn editing_keeps_the_token_and_updates_both_channels() {
+    let app = app_with_entry("mcp-edit-key").await;
+    let token = key(&app, "旧名称", &["urls:write"], None);
+    let mut write = url_body();
+    write["request_id"] = json!("before-edit");
+    let created = tool(&app, &token, "create_url", write.clone()).await;
+    assert_eq!(created["isError"], false);
+    let before = app.get("/admin/api/keys").await.json()[0].clone();
+    let path = format!("/admin/api/keys/{}", before["id"]);
+    let expiry = crate::stats::now_unix() + 3601;
+    let saved = app
+        .call(
+            Method::PATCH,
+            &path,
+            json!({
+                "name": "新名称", "permissions": ["urls:read"], "expires_at": expiry
+            }),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+    assert!(!saved.text.contains(&token));
+    let after = app.get("/admin/api/keys").await.json();
+    assert_eq!(after.as_array().unwrap().len(), 1);
+    assert!(before["last_used_at"].is_i64());
+    for field in ["id", "prefix", "disabled", "created_at", "last_used_at"] {
+        assert_eq!(after[0][field], before[field]);
+    }
+    let http = api(&app, Method::GET, "/api/v1/context", &token, &[], None).await;
+    assert_eq!(http.status, StatusCode::OK);
+    let context = tool(&app, &token, "tiaotiaomao_context", json!({})).await;
+    let remote: Value = serde_json::from_str(&text(&context)).unwrap();
+    for body in [http.json(), remote] {
+        assert_eq!(body["key_name"], "新名称");
+        assert_eq!(body["permissions"], json!(["urls:read"]));
+        assert_eq!(body["expires_at"], expiry);
+    }
+    let retry = tool(&app, &token, "create_url", write).await;
+    assert_eq!(retry["isError"], true);
+    let cleared = app
+        .call(Method::PATCH, &path, json!({"expires_at": null}))
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK);
+    let changed = app.get("/admin/api/keys").await.json();
+    assert!(changed[0]["expires_at"].is_null());
+    assert_eq!(changed[0]["permissions"], json!(["urls:read"]));
+}
+
+#[tokio::test]
+async fn renaming_preserves_expiry_permissions_and_disabled_state() {
+    let app = App::new("mcp-edit-inactive").await;
+    let past = crate::stats::now_unix() - 1;
+    let expired = key(&app, "过期", &["stats:read"], Some(past));
+    let disabled = key(&app, "停用", &["urls:write"], None);
+    let keys = app.get("/admin/api/keys").await.json();
+    for (index, token) in [expired, disabled].iter().enumerate() {
+        let path = format!("/admin/api/keys/{}", keys[index]["id"]);
+        if index == 1 {
+            let stopped = app
+                .put(&format!("{path}/disabled"), json!({"disabled": true}))
+                .await;
+            assert_eq!(stopped.status, StatusCode::OK);
+        }
+        let saved = app
+            .call(Method::PATCH, &path, json!({"name": "已改名"}))
+            .await;
+        assert_eq!(saved.status, StatusCode::OK);
+        let invalid = app
+            .call(
+                Method::PATCH,
+                &path,
+                json!({"permissions": [], "expires_at": null}),
+            )
+            .await;
+        assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+        let after = app.get("/admin/api/keys").await.json();
+        assert_eq!(after[index]["name"], "已改名");
+        assert_eq!(after[index]["disabled"], index == 1);
+        assert_eq!(after[index]["expires_at"], keys[index]["expires_at"]);
+        assert_eq!(after[index]["permissions"], keys[index]["permissions"]);
+        let http = api(&app, Method::GET, "/api/v1/context", token, &[], None).await;
+        assert_eq!(http.status, StatusCode::UNAUTHORIZED);
+        let remote = mcp(&app, Some(token), json!({"id": 1, "method": "ping"})).await;
+        assert_eq!(remote.status, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
 async fn an_expired_key_is_401_like_a_disabled_one() {
     let app = app_with_entry("mcp-expired").await;
     let past = crate::stats::now_unix() - 60;

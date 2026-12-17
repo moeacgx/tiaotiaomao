@@ -1,11 +1,7 @@
-//! HTML of the "API 对接" page: six tabs (接入说明, 接口参考, 常见场景, 在线试用, 调用密钥,
-//! 调用记录). The endpoint list comes from `api_docs::ENDPOINTS`, the same data the OpenAPI
-//! document is built from. Examples always carry `mh_你的密钥`, never a real key.
+//! 「API 对接」的四个子页与 OpenAPI 共用接口表，示例只使用占位符。
 
 use super::api_docs::{self, Endpoint, Param};
-use super::api_templates;
 use super::templates::esc;
-use crate::storage::ApiKeyRecord;
 
 fn method_tone(method: &str) -> &'static str {
     match method {
@@ -106,9 +102,9 @@ fn start_tab(origin: &str) -> String {
 </div>
 
 <div class="card">
-<div class="card-header"><h3 class="card-title">认证方式</h3><a class="ms-auto sub" href="/admin/integrations">MCP 管理</a></div>
+<div class="card-header"><h3 class="card-title">认证方式</h3></div>
 <div class="card-body">
-<p class="sub mt-0">先在「调用密钥」标签创建一把密钥。每次请求带上下面的任意一个请求头，两种写法等价：</p>
+<p class="sub mt-0">把示例中的 <code>mh_你的密钥</code> 换成创建时保存的调用密钥。每次请求带上下面的任意一个请求头，两种写法等价：</p>
 <div class="api-auth-grid">
 <div>
 <div class="api-label">Authorization 请求头</div>
@@ -580,7 +576,7 @@ fn try_tab() -> String {
 <div class="card-body">
 <div class="form-group"><label class="form-label" for="try-endpoint">接口</label><select id="try-endpoint" class="form-select">{options}</select></div>
 <div id="try-fields">{forms}</div>
-<div class="form-group"><label class="form-label" for="try-key">API 密钥<span class="form-required">*</span></label><input type="password" id="try-key" class="form-control" autocomplete="new-password" spellcheck="false" placeholder="mh_..."><div class="form-hint">密钥只在浏览器内存里使用，不写入 localStorage，不上传，也不会随页面保存。用完请关闭页面，密钥不会被保存。</div></div>
+<div class="form-group"><label class="form-label" for="try-key">API 密钥<span class="form-required">*</span></label><input type="password" id="try-key" class="form-control" autocomplete="new-password" spellcheck="false" placeholder="mh_..."><div class="form-hint">请手动粘贴密钥。请求使用实际输入的密钥，切换密钥或离开试用时清空输入。</div></div>
 <div class="form-feedback" id="try-error" role="alert"></div>
 <div class="d-flex gap-2 align-items-center mt-3"><button type="button" class="btn btn-primary" id="try-send"><svg class="icon"><use href="#icon-player-play"/></svg>发送</button><span class="sub">写接口发送前会先弹出确认框。</span></div>
 </div>
@@ -598,32 +594,18 @@ fn try_tab() -> String {
     )
 }
 
-pub fn page_body(keys: &[ApiKeyRecord], origin: &str) -> String {
-    let keys_pane = format!(
-        r##"<div class="alert alert-info"><svg class="icon alert-icon"><use href="#icon-info-circle"/></svg><div class="alert-content">这里创建的密钥同时可用于 API 和 MCP；按这个程序真正需要的接口勾选权限，写权限要明确勾选。</div></div>{}{}"##,
-        api_templates::keys_tab(keys),
-        api_templates::MODALS
-    );
+pub(super) fn guide(origin: &str) -> String {
     format!(
-        r##"<div class="mcp-tabs" role="tablist">
-<button type="button" class="mcp-tab active" data-mcp-tab="start" role="tab">接入说明</button>
-<button type="button" class="mcp-tab" data-mcp-tab="reference" role="tab">接口参考</button>
-<button type="button" class="mcp-tab" data-mcp-tab="scenarios" role="tab">常见场景</button>
-<button type="button" class="mcp-tab" data-mcp-tab="try" role="tab">在线试用</button>
-<button type="button" class="mcp-tab" data-mcp-tab="keys" role="tab">调用密钥</button>
-<button type="button" class="mcp-tab" data-mcp-tab="calls" role="tab">调用记录</button>
-</div>
-<div class="mcp-pane" data-mcp-pane="start">{start}</div>
-<div class="mcp-pane" data-mcp-pane="reference" hidden>{reference}</div>
-<div class="mcp-pane" data-mcp-pane="scenarios" hidden>{scenarios}</div>
-<div class="mcp-pane" data-mcp-pane="try" hidden>{trial}</div>
-<div class="mcp-pane" data-mcp-pane="keys" hidden>{keys}</div>
-<div class="mcp-pane" data-mcp-pane="calls" hidden>{calls}</div>"##,
+        r##"<nav class="guide-links" aria-label="API 对接">
+<a href="#start">接入说明</a><a href="#reference">接口参考</a><a href="#scenarios">常见场景</a><a href="#try">在线试用</a>
+</nav>
+<div data-guide="start">{start}</div>
+<div data-guide="reference" hidden>{reference}</div>
+<div data-guide="scenarios" hidden>{scenarios}</div>
+<div data-guide="try" hidden>{trial}</div>"##,
         start = start_tab(origin),
         reference = reference_tab(origin),
         scenarios = scenarios_tab(origin),
         trial = try_tab(),
-        keys = keys_pane,
-        calls = api_templates::calls_tab(keys, Some("api")),
     )
 }

@@ -445,19 +445,19 @@
       });
     },
     'toggle-key': function (el) {
-      var row = el.closest('tr');
+      var row = el.closest('.key-row');
       var disable = row.dataset.disabled !== 'true';
       api('PUT', '/admin/api/keys/' + row.dataset.id + '/disabled', { disabled: disable })
-        .then(function () { flash(disable ? '密钥已禁用，用它的程序会被拒绝' : '密钥已启用'); location.reload(); }, fail);
+        .then(function () { flash(disable ? 'API 和 MCP 已同时禁用这把密钥' : 'API 和 MCP 已同时启用这把密钥'); location.reload(); }, fail);
     },
     'delete-key': function (el) {
-      var row = el.closest('tr');
+      var row = el.closest('.key-row');
       askConfirm({
         title: '删除密钥',
         icon: '#icon-trash',
-        subject: row.dataset.name,
+        subject: row.dataset.name + ' · #' + row.dataset.id,
         subjectLabel: '密钥',
-        message: '删除后，用这把密钥的程序会立刻无法访问接口，无法恢复。',
+        message: '删除后，这把密钥将立即失去 API 和 MCP 访问权限，无法恢复。',
         danger: true,
         confirmText: '删除'
       }).then(function (ok) {
@@ -2901,42 +2901,73 @@
     }
   }
 
-  // ---------- API 对接 / MCP 管理（共用标签页、密钥和调用记录） ----------
-  var MCP_TABS = ['connect', 'tools', 'keys', 'calls'];
-  var API_DOC_TABS = ['start', 'reference', 'scenarios', 'try', 'keys', 'calls'];
-  var pageTabs = MCP_TABS;
+  // ---------- API 与 MCP ----------
+  function initPageTabs() {
+    var picker = $('#guide-key');
+    var switchGuide = $('#switch-guide');
+    var fallback = 'keys';
+    if (location.pathname === '/admin/api') {
+      fallback = 'start';
+      if (location.hash === '#calls') { $('#calls-channel').value = 'api'; }
+    }
+    if (location.pathname === '/admin/integrations') { fallback = 'connect'; }
 
-  function showPageTab(name) {
-    if (pageTabs.indexOf(name) < 0) { name = pageTabs[0]; }
-    $$('.mcp-tab').forEach(function (b) {
-      var on = b.dataset.mcpTab === name;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    $$('.mcp-pane').forEach(function (p) { p.hidden = p.dataset.mcpPane !== name; });
-    if (name === 'calls' && !callsState.loaded) { loadCalls(); }
-  }
+    var rows = $$('.key-row');
+    function selectKey(id) {
+      var row = rows.find(function (item) { return item.dataset.id === id; }) || rows[0];
+      picker.value = row.dataset.id;
+      $('#guide-access').replaceChildren($('.key-access', row).cloneNode(true));
+      // 历史记录只保存编号，接入说明从当前列表读取授权信息。
+      history.replaceState({ keyId: picker.value }, '');
+    }
 
-  function initPageTabs(tabs, fallback) {
-    pageTabs = tabs;
-    // 地址栏 #keys、#calls 等也能直接打开某一页
-    var wanted = (location.hash || '').replace('#', '');
-    showPageTab(tabs.indexOf(wanted) >= 0 ? wanted : fallback);
-    $$('.mcp-tab').forEach(function (b) {
-      b.addEventListener('click', function () {
-        showPageTab(b.dataset.mcpTab);
-        history.replaceState(null, '', '#' + b.dataset.mcpTab);
+    var guides = $$('[data-guide]');
+    var tabs = ['keys', 'calls'].concat(guides.map(function (item) { return item.dataset.guide; }));
+    function showPageTab() {
+      var hash = location.hash.slice(1);
+      var name = tabs.includes(hash) ? hash : fallback;
+      var guide = guides.find(function (item) { return item.dataset.guide === name; });
+      var section = guide ? guide.closest('[data-pane]').dataset.pane : name;
+      $$('[data-pane]').forEach(function (pane) { pane.hidden = pane.dataset.pane !== section; });
+      guides.forEach(function (item) { item.hidden = item !== guide; });
+      $$('.mcp-tab, .guide-links a').forEach(function (link) {
+        var active = link.dataset.section ? link.dataset.section === section : link.hash === '#' + name;
+        link.classList.toggle('active', active);
+        if (active) { link.setAttribute('aria-current', 'page'); }
+        else { link.removeAttribute('aria-current'); }
       });
+      $('#guide-identity').hidden = !guide;
+      switchGuide.href = section === 'api' ? '#connect' : '#start';
+      switchGuide.textContent = section === 'api' ? '查看 MCP 接入' : '查看 API 对接';
+      if (picker) { selectKey((history.state && history.state.keyId) || picker.value); }
+      if (name !== 'try') { clearTrial(); }
+      if (name === 'calls') { loadCalls(); }
+    }
+
+    if (picker) {
+      picker.addEventListener('change', function () {
+        clearTrial();
+        selectKey(picker.value);
+      });
+      $$('.key-actions a').forEach(function (link) {
+        link.addEventListener('click', function (event) {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) { return; }
+          event.preventDefault();
+          history.pushState({ keyId: link.closest('.key-row').dataset.id }, '', link.hash);
+          showPageTab();
+          picker.focus();
+        });
+      });
+    }
+    window.addEventListener('hashchange', showPageTab);
+    window.addEventListener('pagehide', function () {
+      clearTrial();
+      $('#key-plain').value = '';
     });
-    document.addEventListener('click', function (e) {
-      var link = e.target.closest ? e.target.closest('[data-mcp-tab-link]') : null;
-      if (!link) { return; }
-      showPageTab(link.dataset.mcpTabLink);
-      history.replaceState(null, '', '#' + link.dataset.mcpTabLink);
-    });
+    showPageTab();
   }
 
-  var callsState = { page: 1, loaded: false };
+  var callsState = { page: 1, request: null };
 
   function callsQuery() {
     var q = ['page=' + callsState.page, 'page_size=20'];
@@ -2970,7 +3001,7 @@
     t.textContent = fmtWhen(item.at);
     time.appendChild(t);
     tr.appendChild(time);
-    tr.appendChild(cell(item.key_name, "nowrap"));
+    tr.appendChild(cell(item.key_name + ' · #' + item.key_id));
     var channel = document.createElement('td');
     var badge = document.createElement('span');
     badge.className = 'badge ' + (item.channel === 'mcp' ? 'bg-purple-lt' : 'bg-blue-lt');
@@ -3004,10 +3035,17 @@
   function loadCalls() {
     var tbody = $('#calls-rows');
     if (!tbody) { return; }
-    api('GET', callsQuery()).then(function (res) {
-      callsState.loaded = true;
+    if (callsState.request) { callsState.request.abort(); }
+    var request = new AbortController();
+    callsState.request = request;
+    var prev = $('[data-action="calls-prev"]');
+    var next = $('[data-action="calls-next"]');
+    prev.disabled = next.disabled = true;
+    $('#calls-pager-text').textContent = '加载中…';
+    tbody.textContent = '';
+    api('GET', callsQuery(), undefined, request.signal).then(function (res) {
+      if (request.signal.aborted) { return; }
       var items = res.items || [];
-      tbody.textContent = '';
       if (!items.length) {
         var tr = document.createElement('tr');
         var td = document.createElement('td');
@@ -3018,24 +3056,43 @@
         tbody.appendChild(tr);
       } else {
         items.forEach(function (item) { tbody.appendChild(callRow(item)); });
+        labelTableRows(tbody.closest('table'));
       }
       var pages = Math.max(1, Math.ceil(res.total / res.page_size));
       $('#calls-pager-text').textContent = '第 ' + res.page + ' / ' + pages + ' 页，共 ' + res.total + ' 条';
-      var prev = $('[data-action="calls-prev"]');
-      var next = $('[data-action="calls-next"]');
       prev.disabled = res.page <= 1;
       next.disabled = res.page >= pages;
-    }, fail);
+    }, function (err) {
+      if (request.signal.aborted) { return; }
+      $('#calls-pager-text').textContent = '加载失败，请刷新重试';
+      fail(err);
+    });
+  }
+
+  // 窄屏下让每个值带上对应的列名，沿用表头文案。
+  function labelTableRows(table) {
+    var headings = $$('thead th', table);
+    $$('tbody tr', table).forEach(function (row) {
+      $$('td:not([colspan])', row).forEach(function (cell, index) {
+        cell.dataset.label = headings[index].textContent;
+      });
+    });
   }
 
   function initIntegrations() {
-    initPageTabs(MCP_TABS, 'connect');
+    $$('.integrations table').forEach(labelTableRows);
+    initPageTabs();
+    initCodeTabs();
+    initTry();
 
     // Cursor / Codex 配置片段的切换
     $$('.mcp-client-tab').forEach(function (b) {
       b.addEventListener('click', function () {
         var name = b.dataset.mcpClient;
-        $$('.mcp-client-tab').forEach(function (x) { x.classList.toggle('active', x === b); });
+        $$('.mcp-client-tab').forEach(function (x) {
+          x.classList.toggle('active', x === b);
+          x.setAttribute('aria-selected', String(x === b));
+        });
         $$('.mcp-client-pane').forEach(function (p) { p.hidden = p.dataset.mcpClientPane !== name; });
       });
     });
@@ -3052,16 +3109,58 @@
     });
   }
 
-  // 创建密钥的弹窗和列表操作，API 对接和 MCP 管理两个页面共用
+  // 创建密钥时锁定弹窗，避免响应返回前关闭导致一次性明文丢失。
   function initKeyCalls() {
     var Modal = modalClass();
     var form = $('#key-form');
     var modalEl = $('#key-modal');
     var created = $('#key-created-modal');
     if (!Modal || !form || !modalEl || !created) { return; }
+    var editing = null;
+    var originalPermissions = [];
+    var expiry = $('#key-expires');
+    var changeExpiry = $('#key-change-expiry');
+    var checkboxes = $$('input[name="permissions"]', form);
+    var keyModal = new Modal(modalEl);
     var createdModal = new Modal(created);
+    var button = $('button[type=submit]', form);
+    function updateExpiry() {
+      expiry.disabled = Boolean(editing && !changeExpiry.checked);
+      var hint = '不填表示不过期。';
+      if (editing) {
+        hint = expiry.disabled ? '保留原有效期。勾选「修改有效期」后可调整。' : '清空时间将改为长期有效。已过期的密钥续期后可再次使用，已禁用的密钥仍需单独启用。';
+      }
+      $('#key-expiry-hint').textContent = hint;
+    }
+
+    function openKeyForm(row) {
+      form.reset();
+      clearErrors(form);
+      editing = row ? row.dataset : null;
+      $('#key-mode').textContent = editing ? '编辑密钥 · #' + editing.id : '创建密钥';
+      button.textContent = editing ? '保存修改' : '创建';
+      $('#key-expiry-control').hidden = !editing;
+      if (editing) {
+        form.elements.name.value = editing.name;
+        originalPermissions = editing.permissions.split(',');
+        checkboxes.forEach(function (input) { input.checked = originalPermissions.includes(input.value); });
+        if (editing.expires) {
+          var date = new Date(Number(editing.expires) * 1000);
+          if (Number.isFinite(date.getTime())) {
+            expiry.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+          }
+        }
+      }
+      updateExpiry();
+      keyModal.show();
+    }
+
+    changeExpiry.addEventListener('change', updateExpiry);
+    modalEl.addEventListener('hide.bs.modal', function (event) {
+      if (button.disabled) { event.preventDefault(); }
+    });
     var pendingKey = null;
-    // 明文只在这个弹窗里出现；关掉它就刷新页面，页面上不再留着明文
+    // 只有创建成功才显示一次性明文。
     created.addEventListener('hidden.bs.modal', function () {
       $('#key-plain').value = '';
       location.reload();
@@ -3084,42 +3183,58 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       clearErrors(form);
+      if (button.disabled) { return; }
       var name = form.elements.name.value.trim();
-      if (!name) { setError(form.elements.name, '请填写密钥名称'); firstInvalid(form); return; }
+      if (!name || Array.from(name).length > 100) {
+        setError(form.elements.name, name ? '密钥名称不能超过 100 个字' : '请填写密钥名称');
+        firstInvalid(form);
+        return;
+      }
       var permissions = $$('input[name="permissions"]:checked', form).map(function (c) { return c.value; });
-      if (!permissions.length) { setError(form.elements.permissions[0], '至少要选一项权限'); return; }
-      var body = { name: name, permissions: permissions };
-      var expires = $('#key-expires').value;
-      if (expires) {
-        var at = Math.floor(new Date(expires).getTime() / 1000);
-        if (!at || at <= Math.floor(Date.now() / 1000)) {
-          setError($('#key-expires'), '过期时间必须晚于现在');
+      if (!permissions.length) {
+        setError(form.elements.permissions[0], '至少要选一项权限');
+        firstInvalid(form);
+        return;
+      }
+      var body = {};
+      if (!editing || name !== editing.name) { body.name = name; }
+      if (!editing || checkboxes.some(function (input) {
+        return input.checked !== originalPermissions.includes(input.value);
+      })) {
+        body.permissions = permissions;
+      }
+      if (!expiry.disabled) {
+        var at = expiry.value ? Math.floor(new Date(expiry.value).getTime() / 1000) : null;
+        if (!expiry.validity.valid || (at !== null && !Number.isFinite(at))) {
+          setError(expiry, '请填写完整的过期时间');
+          expiry.focus();
+          return;
+        }
+        if (at !== null && at <= Math.floor(Date.now() / 1000)) {
+          setError(expiry, '过期时间必须晚于现在');
+          expiry.focus();
           return;
         }
         body.expires_at = at;
       }
-      var button = $('button[type=submit]', form);
+      if (!Object.keys(body).length) { keyModal.hide(); return; }
       busy(button, true);
-      api('POST', '/admin/api/keys', body).then(function (res) {
+      var url = editing ? '/admin/api/keys/' + editing.id : '/admin/api/keys';
+      api(editing ? 'PATCH' : 'POST', url, body).then(function (res) {
         busy(button, false);
+        if (editing) {
+          flash('调用密钥已更新，API 和 MCP 共用新设置');
+          location.reload();
+          return;
+        }
+        history.replaceState({ keyId: String(res.id) }, '', '#keys');
         pendingKey = res.key;
-        var instance = (Modal.getInstance && Modal.getInstance(modalEl)) || new Modal(modalEl);
-        instance.hide();
+        keyModal.hide();
       }, function (err) { busy(button, false); fail(err); });
     });
-
-    // 「创建密钥」按钮和接入步骤里的链接都打开这个弹窗
-    document.addEventListener('click', function (e) {
-      var el = e.target.closest ? e.target.closest('[data-action="new-key"]') : null;
-      if (!el) { return; }
-      e.preventDefault();
-      var link = el.closest('[data-mcp-tab-link]');
-      if (link) {
-        showPageTab(link.dataset.mcpTabLink);
-        history.replaceState(null, '', '#' + link.dataset.mcpTabLink);
-      }
-      var instance = (Modal.getInstance && Modal.getInstance(modalEl)) || new Modal(modalEl);
-      instance.show();
+    $('[data-action="new-key"]').addEventListener('click', function () { openKeyForm(null); });
+    $$('[data-action="edit-key"]').forEach(function (edit) {
+      edit.addEventListener('click', function () { openKeyForm(edit.closest('.key-row')); });
     });
   }
 
@@ -3147,6 +3262,17 @@
   }
 
   // 在线试用：密钥只在内存里，不写 localStorage、不写 URL；写接口先弹页内确认框。
+  var trialVersion = 0;
+  function clearTrial() {
+    trialVersion += 1;
+    $('#try-key').value = '';
+    $('#try-error').textContent = '';
+    $('#try-meta').hidden = true;
+    $('#try-url').textContent = '发送后在这里显示请求地址、状态码、耗时和响应。';
+    $('#try-response').hidden = true;
+    $('#try-response').textContent = '';
+  }
+
   function initTry() {
     var select = $('#try-endpoint');
     var send = $('#try-send');
@@ -3226,7 +3352,9 @@
       var idem = $('[data-try-idem]', form);
       if (idem && idem.value.trim()) { headers['Idempotency-Key'] = idem.value.trim(); }
 
+      var version = trialVersion;
       function doSend() {
+        if (version !== trialVersion) { return; }
         showError('');
         send.disabled = true;
         var started = performance.now();
@@ -3238,9 +3366,11 @@
           })
           .then(function (res) {
             send.disabled = false;
+            if (version !== trialVersion) { return; }
             showResult(res.status, res.text, Math.round(performance.now() - started), location.origin + path);
           }, function () {
             send.disabled = false;
+            if (version !== trialVersion) { return; }
             showError('无法连接服务器，请检查网络后重试');
           });
       }
@@ -3256,14 +3386,6 @@
         doSend();
       }
     });
-  }
-
-  function initApiDocs() {
-    initPageTabs(API_DOC_TABS, 'start');
-    initKeyCalls();
-    bindCallsFilters();
-    initCodeTabs();
-    initTry();
   }
 
   // ---------- Tooltip ----------
@@ -3306,8 +3428,7 @@
     stats: initStats,
     targets: initTargetsPage,
     dashboard: initDashboard,
-    integrations: initIntegrations,
-    'api-docs': initApiDocs
+    integrations: initIntegrations
   };
   if (inits[page]) { inits[page](); }
   if (page === 'urls' && !$('#url-form')) { initUrls(); }
