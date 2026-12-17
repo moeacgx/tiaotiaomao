@@ -173,11 +173,13 @@ Cloudflare 设置浮窗打开时，如果后台和环境变量都没有有效源
 
 密钥存在 `api_keys` 表（`src/storage/api_keys.rs`）：编号、名称、前缀、SHA-256 哈希、权限、过期时间、创建时间、最近使用时间、是否禁用。格式是 `mh_` 加 32 位随机字符，库里只存哈希，明文只在创建那一次的返回里出现，列表、页面、日志和错误信息里都没有。权限有四项：`urls:read`、`urls:write`、`stats:read`、`domains:read`，逗号分隔存一列；没带写权限的密钥碰写接口返回 403，禁用、过期和删除的密钥一律 401。旧表在启动时迁移：`PRAGMA table_info` 查缺的列，`ALTER TABLE` 补上 `permissions`（默认全部权限）和 `expires_at`，所以升级前发出的密钥继续可用。管理密钥的 `/admin/api/keys` 需要管理员登录。新建默认只选三种读权限，写权限需要明确选择。
 
+后台管理员通过 `PATCH /admin/api/keys/:id` 编辑密钥，沿用创建时的名称、权限和时间校验。只提交改动字段，省略 `expires_at` 保留原有效期，显式 `null` 改为长期有效。SQLite 单条更新仅涉及名称、权限和过期时间，原密钥哈希、前缀、编号、启停状态和使用记录保留。API 与远程 MCP 后续请求按新授权认证，带幂等键的写请求也先检查写权限再重放。
+
 「API 与 MCP」菜单打开 `/admin/api-mcp`，依次提供调用密钥（默认）、API 对接、MCP 接入和调用记录。两个旧地址也走 `pages::integrations`，由 `api_templates.rs` 渲染同一份列表、选择器、创建弹窗和记录。页面脚本按路径和锚点定位内容，`/admin/api` 默认打开接入说明，`/admin/integrations` 默认打开远程 MCP。旧锚点 `#start`、`#reference`、`#scenarios`、`#try` 对应 API 接入说明、接口参考、常见场景和在线试用，`#connect`、`#tools` 对应远程接入和工具参考（含本地 stdio），`#keys`、`#calls` 对应共用密钥和记录。`/admin/api#calls` 首次进入时沿用原来的 API 通道筛选。浏览器历史状态只保存选中的密钥编号，切换接入方式时从列表读取名称、权限、状态和有效期。
 
 API 对接由 `api_docs_templates.rs` 提供认证、JSON、错误、幂等和权限说明，接口参考含参数、响应和 curl、Python、JavaScript 示例。常见场景覆盖批量新增、定时换链接、按编号读统计、编辑和删除。在线试用从浏览器向本站 `/api/v1` 发送请求，需授权时手动粘贴密钥，写请求先弹页内确认框。切换密钥或离开试用会清空输入和结果。MCP 接入提供 Codex、Cursor 配置和工具参考。两种接入的地址都取请求的 `Host` 和协议，优先使用 `TIAOTIAOMAO_PUBLIC_SCHEME`、`TIAOTIAOMAO_PUBLIC_PORT` 的配置，示例仅使用占位符或环境变量。
 
-每个 `/api/v1` 请求都先过 `api_v1::gate`（`src/admin/api_v1.rs`）：认密钥得到 `Caller{key_id,name,permissions,expires_at}`，处理函数用 `caller.require(权限)` 检查；带 `Idempotency-Key`（1 到 64 个字符）的写入先查重放表，同一把密钥、同一个值、24 小时内参数相同（method、路径、规范化后的 JSON 的 SHA-256 指纹一样）就返回第一次记下的结果，参数不同返回 409；最后把这次调用写进 `api_calls` 表并截取响应体。并发靠一把全局锁串行化，同一把密钥的同一个 request id 不会同时执行两次。
+每个 `/api/v1` 请求都先过 `api_v1::gate`（`src/admin/api_v1.rs`）：认密钥得到 `Caller{key_id,name,permissions,expires_at}`，处理函数用 `caller.require(权限)` 检查；带 `Idempotency-Key`（1 到 64 个字符）的写入检查写权限后查重放表，同一把密钥、同一个值、24 小时内参数相同（method、路径、规范化后的 JSON 的 SHA-256 指纹一样）就返回第一次记下的结果，参数不同返回 409；最后把这次调用写进 `api_calls` 表并截取响应体。并发靠一把全局锁串行化，同一把密钥的同一个 request id 不会同时执行两次。
 
 远程 MCP 是 `POST /mcp`（`src/admin/mcp_http.rs`，Streamable HTTP，一条消息一个 JSON-RPC 请求），`GET /mcp` 返回 405。协议和工单在 `src/mcp/mod.rs` 的 `route`、`src/mcp/tools.rs` 的九个工具里，与 stdio 子命令共用同一份：`tiaotiaomao_context`（旧名 `multihop_context` 仍可调用）、`list_urls`、`get_url`、`create_url`、`update_url`、`rotate_url`、`delete_url`、`get_url_stats`、`list_domains`。`tools/list` 用 `tools::list_for(权限)` 只列这把密钥有权限的工具。工具调用不另走一套规则：`tools::plan` 把它变成一次 `/api/v1` 请求，`mcp_http` 在本进程里对 `api_v1_router` 发起 oneshot，请求扩展里带上 `Caller`、`Channel::Mcp` 和工具名，所以权限、重放和调用记录都是 API 的同一套。写工具必须带 `request_id`（1 到 64 个字符），作为 `Idempotency-Key` 传下去；缺了直接返回 `isError: true` 和中文提示，并记一条失败的调用。
 

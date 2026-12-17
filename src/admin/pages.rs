@@ -412,12 +412,18 @@ pub async fn integrations(
     session: Session,
 ) -> Response {
     let origin = public_origin(&headers);
-    render_page(&state, &session, "integrations", "API 与 MCP", move |core| {
-        Ok(api_templates::page_body(
-            &core.storage().list_api_keys()?,
-            &origin,
-        ))
-    })
+    render_page(
+        &state,
+        &session,
+        "integrations",
+        "API 与 MCP",
+        move |core| {
+            Ok(api_templates::page_body(
+                &core.storage().list_api_keys()?,
+                &origin,
+            ))
+        },
+    )
     .await
 }
 

@@ -2,8 +2,8 @@
 //! `mh_` plus 32 random letters and digits. Only its SHA-256 is stored: the plain text is shown
 //! once, when the key is made, and can never be read back.
 //!
-//! A key carries the permissions it was made with and may expire. Keys made before permissions
-//! existed are migrated to all permissions and no expiry, so keys already handed out keep working.
+//! 调用权限和过期时间可以单独修改。
+//! 权限字段引入前的密钥迁移为全部权限、长期有效。
 
 use rand::distributions::Alphanumeric;
 use rand::Rng;
@@ -169,6 +169,30 @@ impl Storage {
             })?
             .collect::<SqlResult<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// 只更新明确提交的字段。外层 None 保留有效期，Some(None) 明确清除到期时间。
+    pub fn update_api_key(
+        &mut self,
+        id: i64,
+        name: Option<&str>,
+        permissions: Option<&[String]>,
+        expires_at: Option<Option<i64>>,
+    ) -> StorageResult<bool> {
+        let rows = self.conn.execute(
+            "UPDATE api_keys SET name = COALESCE(?2, name),
+                permissions = COALESCE(?3, permissions),
+                expires_at = CASE WHEN ?4 THEN ?5 ELSE expires_at END
+             WHERE id = ?1",
+            (
+                id,
+                name,
+                permissions.map(|list| list.join(",")),
+                expires_at.is_some(),
+                expires_at.flatten(),
+            ),
+        )?;
+        Ok(rows > 0)
     }
 
     /// False when there is no such key

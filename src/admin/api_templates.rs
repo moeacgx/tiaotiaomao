@@ -26,7 +26,11 @@ fn permission_badges(perms: &[String]) -> String {
                 "domains:read" => ("purple", "域名读取"),
                 _ => ("secondary", p.as_str()),
             };
-            format!(r##"<span class="badge bg-{}-lt">{}</span>"##, tone, esc(short))
+            format!(
+                r##"<span class="badge bg-{}-lt">{}</span>"##,
+                tone,
+                esc(short)
+            )
         })
         .collect::<Vec<_>>()
         .join(" ");
@@ -51,7 +55,7 @@ fn key_row(k: &ApiKeyRecord) -> String {
         r##"<button type="button" class="btn btn-sm btn-tint" data-action="toggle-key">禁用</button>"##
     };
     format!(
-        r##"<div class="card-body key-row" data-id="{id}" data-name="{name}" data-disabled="{dis}">
+        r##"<div class="card-body key-row" data-id="{id}" data-name="{name}" data-disabled="{dis}" data-permissions="{permissions}" data-expires="{expiry}">
 <div class="key-info">
 <strong>{name} · #{id}</strong> <code>{prefix}…</code>
 <div class="key-access"><span class="badge bg-{tone}-lt">{status}</span>{perms}<span>有效期 · {expires}</span></div>
@@ -60,12 +64,15 @@ fn key_row(k: &ApiKeyRecord) -> String {
 <div class="key-actions">
 <a class="btn btn-sm btn-tint" href="#start">API 对接</a>
 <a class="btn btn-sm btn-tint" href="#connect">MCP 接入</a>
+<button type="button" class="btn btn-sm btn-tint" data-action="edit-key">编辑</button>
 {toggle}
 <button type="button" class="btn btn-sm btn-tint-danger" data-action="delete-key" aria-label="删除 {name} · #{id}"><svg class="icon"><use href="#icon-trash"/></svg>删除</button>
 </div></div>"##,
         id = k.id,
         name = esc(&k.name),
         dis = k.disabled,
+        permissions = esc(&k.permissions.join(",")),
+        expiry = k.expires_at.map(|at| at.to_string()).unwrap_or_default(),
         prefix = esc(&k.prefix),
         perms = permission_badges(&k.permissions),
         expires = when(k.expires_at, "不过期"),
@@ -219,7 +226,7 @@ const KEYS_TAB_HEAD: &str = r##"<div class="card"><div class="card-header">
 
 const KEYS_EMPTY: &str = r##"<div class="card-body"><div class="empty-state"><div class="empty-state-icon"><svg class="icon"><use href="#icon-key"/></svg></div><div class="empty-state-title">还没有密钥</div><div class="empty-state-text">点击「创建密钥」，为程序或客户端选择需要的权限。</div></div></div>"##;
 
-const MODALS: &str = r##"<div class="modal modal-blur fade mh-dialog" id="key-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="key-modal-title" aria-hidden="true"><div class="modal-dialog modal-dialog-centered" role="document"><form class="modal-content" id="key-form" novalidate><div class="modal-status bg-primary"></div><div class="modal-header"><h5 class="modal-title" id="key-modal-title"><span class="dialog-badge dialog-badge-primary"><svg class="icon"><use href="#icon-key"/></svg></span><span>创建密钥</span></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div><div class="modal-body">
+const MODALS: &str = r##"<div class="modal modal-blur fade mh-dialog" id="key-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="key-modal-title" aria-hidden="true"><div class="modal-dialog modal-dialog-centered" role="document"><form class="modal-content" id="key-form" novalidate><div class="modal-status bg-primary"></div><div class="modal-header"><h5 class="modal-title" id="key-modal-title"><span class="dialog-badge dialog-badge-primary"><svg class="icon"><use href="#icon-key"/></svg></span><span id="key-mode">创建密钥</span></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div><div class="modal-body">
 <p class="sub mt-0">这把密钥同时可用于 API 和 MCP；按这个程序实际需要的接口勾选权限。</p>
 <div class="form-group"><label class="form-label" for="key-name">名称<span class="form-required">*</span></label><input type="text" id="key-name" name="name" required class="form-control" placeholder="例如：同步脚本" autocomplete="off"><div class="form-feedback"></div><div class="form-hint">一个程序用一把，出问题时可以单独禁用或删除。</div></div>
 <div class="form-group mt-3"><div class="form-label" id="key-permissions-label">权限</div><div class="form-check-group" id="key-perms" role="group" aria-labelledby="key-permissions-label">
@@ -228,7 +235,11 @@ const MODALS: &str = r##"<div class="modal modal-blur fade mh-dialog" id="key-mo
 <label class="form-check"><input type="checkbox" class="form-check-input" name="permissions" value="domains:read" checked> <span class="form-check-label">域名读取 <code>domains:read</code></span></label>
 <label class="form-check"><input type="checkbox" class="form-check-input" name="permissions" value="urls:write"> <span class="form-check-label">短链写入 <code>urls:write</code>（新增、修改、删除，明确勾选才授予）</span></label>
 </div><div class="form-feedback"></div></div>
-<div class="form-group mt-3"><label class="form-label" for="key-expires">过期时间</label><input type="datetime-local" id="key-expires" name="expires_at" class="form-control"><div class="form-feedback"></div><div class="form-hint">不填表示不过期。</div></div>
+<div class="form-group mt-3">
+<label class="form-check" id="key-expiry-control" hidden><input type="checkbox" class="form-check-input" id="key-change-expiry"><span class="form-check-label">修改有效期</span></label>
+<label class="form-label" for="key-expires">过期时间</label>
+<input type="datetime-local" step="1" id="key-expires" name="expires_at" class="form-control" aria-describedby="key-expiry-hint">
+<div class="form-feedback"></div><div class="form-hint" id="key-expiry-hint">不填表示不过期。</div></div>
 </div><div class="modal-footer"><button type="button" class="btn btn-ghost" data-bs-dismiss="modal">取消</button><button type="submit" class="btn btn-primary"><svg class="icon"><use href="#icon-key"/></svg>创建</button></div></form></div></div>
 <div class="modal modal-blur fade mh-dialog" id="key-created-modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="key-created-title" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false"><div class="modal-dialog modal-dialog-centered" role="document"><div class="modal-content"><div class="modal-status bg-success"></div><div class="modal-header"><h5 class="modal-title" id="key-created-title"><span class="dialog-badge dialog-badge-primary"><svg class="icon"><use href="#icon-key"/></svg></span><span>密钥已创建</span></h5></div><div class="modal-body"><div class="alert alert-warning" role="alert"><svg class="icon alert-icon"><use href="#icon-alert-triangle"/></svg><div class="alert-content">密钥只显示这一次，请现在复制并保存。关闭后无法再查看，丢了只能删除后重建。</div></div><div class="input-group"><input type="text" id="key-plain" autocomplete="off" class="form-control" readonly aria-label="新密钥"><button type="button" class="btn btn-primary" data-action="copy-key"><svg class="icon"><use href="#icon-copy"/></svg>复制</button></div></div><div class="modal-footer"><button type="button" class="btn btn-ghost" data-bs-dismiss="modal">我已保存，关闭</button></div></div></div></div>"##;
 

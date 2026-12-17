@@ -3116,14 +3116,51 @@
     var modalEl = $('#key-modal');
     var created = $('#key-created-modal');
     if (!Modal || !form || !modalEl || !created) { return; }
+    var editing = null;
+    var originalPermissions = [];
+    var expiry = $('#key-expires');
+    var changeExpiry = $('#key-change-expiry');
+    var checkboxes = $$('input[name="permissions"]', form);
     var keyModal = new Modal(modalEl);
     var createdModal = new Modal(created);
     var button = $('button[type=submit]', form);
+    function updateExpiry() {
+      expiry.disabled = Boolean(editing && !changeExpiry.checked);
+      var hint = '不填表示不过期。';
+      if (editing) {
+        hint = expiry.disabled ? '保留原有效期。勾选「修改有效期」后可调整。' : '清空时间将改为长期有效。已过期的密钥续期后可再次使用，已禁用的密钥仍需单独启用。';
+      }
+      $('#key-expiry-hint').textContent = hint;
+    }
+
+    function openKeyForm(row) {
+      form.reset();
+      clearErrors(form);
+      editing = row ? row.dataset : null;
+      $('#key-mode').textContent = editing ? '编辑密钥 · #' + editing.id : '创建密钥';
+      button.textContent = editing ? '保存修改' : '创建';
+      $('#key-expiry-control').hidden = !editing;
+      if (editing) {
+        form.elements.name.value = editing.name;
+        originalPermissions = editing.permissions.split(',');
+        checkboxes.forEach(function (input) { input.checked = originalPermissions.includes(input.value); });
+        if (editing.expires) {
+          var date = new Date(Number(editing.expires) * 1000);
+          if (Number.isFinite(date.getTime())) {
+            expiry.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+          }
+        }
+      }
+      updateExpiry();
+      keyModal.show();
+    }
+
+    changeExpiry.addEventListener('change', updateExpiry);
     modalEl.addEventListener('hide.bs.modal', function (event) {
       if (button.disabled) { event.preventDefault(); }
     });
     var pendingKey = null;
-    // 明文只在这个弹窗里出现；关掉它就刷新页面，页面上不再留着明文
+    // 只有创建成功才显示一次性明文。
     created.addEventListener('hidden.bs.modal', function () {
       $('#key-plain').value = '';
       location.reload();
@@ -3159,32 +3196,46 @@
         firstInvalid(form);
         return;
       }
-      var body = { name: name, permissions: permissions };
-      var expiry = $('#key-expires');
-      if (!expiry.validity.valid) {
-        setError(expiry, '请填写完整的过期时间');
-        expiry.focus();
-        return;
+      var body = {};
+      if (!editing || name !== editing.name) { body.name = name; }
+      if (!editing || checkboxes.some(function (input) {
+        return input.checked !== originalPermissions.includes(input.value);
+      })) {
+        body.permissions = permissions;
       }
-      var expires = expiry.value;
-      if (expires) {
-        var at = Math.floor(new Date(expires).getTime() / 1000);
-        if (!at || at <= Math.floor(Date.now() / 1000)) {
+      if (!expiry.disabled) {
+        var at = expiry.value ? Math.floor(new Date(expiry.value).getTime() / 1000) : null;
+        if (!expiry.validity.valid || (at !== null && !Number.isFinite(at))) {
+          setError(expiry, '请填写完整的过期时间');
+          expiry.focus();
+          return;
+        }
+        if (at !== null && at <= Math.floor(Date.now() / 1000)) {
           setError(expiry, '过期时间必须晚于现在');
           expiry.focus();
           return;
         }
         body.expires_at = at;
       }
+      if (!Object.keys(body).length) { keyModal.hide(); return; }
       busy(button, true);
-      api('POST', '/admin/api/keys', body).then(function (res) {
+      var url = editing ? '/admin/api/keys/' + editing.id : '/admin/api/keys';
+      api(editing ? 'PATCH' : 'POST', url, body).then(function (res) {
         busy(button, false);
+        if (editing) {
+          flash('调用密钥已更新，API 和 MCP 共用新设置');
+          location.reload();
+          return;
+        }
         history.replaceState({ keyId: String(res.id) }, '', '#keys');
         pendingKey = res.key;
         keyModal.hide();
       }, function (err) { busy(button, false); fail(err); });
     });
-    $('[data-action="new-key"]').addEventListener('click', function () { keyModal.show(); });
+    $('[data-action="new-key"]').addEventListener('click', function () { openKeyForm(null); });
+    $$('[data-action="edit-key"]').forEach(function (edit) {
+      edit.addEventListener('click', function () { openKeyForm(edit.closest('.key-row')); });
+    });
   }
 
   // ---------- API 对接：代码示例切换和在线试用 ----------
