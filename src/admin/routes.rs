@@ -59,6 +59,7 @@ pub fn create_admin_router(state: AppState) -> Router {
         .route("/admin/static/admin.css", get(pages::static_css))
         .route("/admin/static/admin.js", get(pages::static_js))
         .route("/admin/static/chart.js", get(pages::static_chart_js))
+        .route("/admin/static/qrcode.js", get(pages::static_qrcode_js))
         // Pages
         .route("/admin/dashboard", get(pages::dashboard))
         .route("/admin/domains", get(pages::domains))

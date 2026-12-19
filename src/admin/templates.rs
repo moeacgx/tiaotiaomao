@@ -22,6 +22,8 @@ static ADMIN_JS_HASH: OnceLock<String> = OnceLock::new();
 
 // Chart.js 4.4.7 (UMD build, MIT), only loaded by the dashboard page
 pub const CHART_JS: &str = include_str!("assets/vendor/chartjs/chart.umd.js");
+// 仅短链列表加载二维码编码器，短链地址由浏览器本地编码。
+pub const QRCODE_JS: &str = include_str!("assets/vendor/qrcode-generator/qrcode.js");
 
 /// Escape text for HTML content and attribute values
 pub fn esc(input: &str) -> String {
@@ -447,11 +449,8 @@ fn copy_button(text: &str) -> String {
     )
 }
 
-/// The address people open, on one line, with a copy button. A link whose entry is not pooled yet
-/// shows the address too, but flags it with an icon whose tooltip says it does not open until the
-/// entry domain is pooled. Addresses issued under earlier entries stay reachable through a second
-/// icon and its tooltip.
-fn short_link_cell(url: &UrlView) -> String {
+/// 列表、编辑表单和分类详情共用完整短链，只有短链列表提供二维码弹窗。
+fn short_link_cell(url: &UrlView, show_qr: bool) -> String {
     let Some(short) = &url.short_url else {
         return "<span class=\"sub\">还没有短码</span>".to_string();
     };
@@ -460,6 +459,12 @@ fn short_link_cell(url: &UrlView) -> String {
         esc(short),
         copy_button(short)
     );
+    if show_qr {
+        html.push_str(&format!(
+            r##"<button type="button" class="btn btn-sm btn-tint" data-action="url-qr" aria-label="查看{}的二维码" aria-haspopup="dialog" aria-controls="url-qr-modal" data-bs-toggle="tooltip" data-bs-trigger="hover" title="查看二维码"><svg class="icon" aria-hidden="true"><use href="#icon-qrcode"/></svg></button>"##,
+            esc(&url.name)
+        ));
+    }
     if !url.entry_pooled {
         html.push_str(
             "<span class=\"addr-flag is-warning\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" title=\"入口域名未入池，请在域名池完成接入验证\" tabindex=\"0\" aria-label=\"入口域名未入池\"><svg class=\"icon\"><use href=\"#icon-alert-circle\"/></svg></span>",
@@ -683,6 +688,7 @@ pub fn urls_body(
     }
     html.push_str("</ul><div id=\"urls-empty\" class=\"empty-state\" role=\"status\" hidden>没有匹配的短链</div></div>");
     html.push_str(include_str!("assets/url-editor.html"));
+    html.push_str(include_str!("assets/url-qr.html"));
     html
 }
 
@@ -718,7 +724,7 @@ pub(super) fn url_row(u: &UrlView, today: i64, week: i64) -> String {
         target_attr = esc(&u.link),
         name = esc(&u.name),
         note = note,
-        short = short_link_cell(u),
+        short = short_link_cell(u, true),
         today = today,
         week = week,
         link = esc(&u.link),
@@ -768,7 +774,7 @@ pub(super) fn url_card(u: &UrlView, today: i64, week: i64) -> String {
         entry_attr = esc(&u.entry_domain),
         target_attr = esc(&u.link),
         name = esc(&u.name),
-        short = short_link_cell(u),
+        short = short_link_cell(u, true),
         link = esc(&u.link),
         chain = chain_card(u),
         cats = category_cell(u),
@@ -839,7 +845,7 @@ pub fn url_form_body(
         category_checks = "<span class=\"sub\">还没有分类，可以到<a href=\"/admin/categories\">分类</a>页新建。不选分类也可以。</span>".to_string();
     }
     let short_preview = match url {
-        Some(u) => short_link_cell(u),
+        Some(u) => short_link_cell(u, false),
         None => "创建后显示：由系统发出短码，地址是「前缀.入口域名/短码」".to_string(),
     };
     let v = |f: fn(&UrlView) -> String| url.map(f).unwrap_or_default();
@@ -1203,7 +1209,7 @@ pub fn category_detail_body(category: &CategoryView, urls: &[UrlView]) -> String
              <td><div class=\"cell-actions\"><a class=\"btn btn-sm btn-tint\" href=\"/admin/urls/{id}/edit\"><svg class=\"icon\"><use href=\"#icon-edit\"/></svg></a><button type=\"button\" class=\"btn btn-sm btn-tint-danger\" data-action=\"remove-from-category\"><svg class=\"icon\"><use href=\"#icon-x\"/></svg></button></div></td></tr>",
             id = u.id,
             name = esc(&u.name),
-            short = short_link_cell(u),
+            short = short_link_cell(u, false),
             link = esc(&u.link),
             link_short = if u.link.len() > 60 { format!("{}...", &u.link[..57]) } else { esc(&u.link) },
         ));

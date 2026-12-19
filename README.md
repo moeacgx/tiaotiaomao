@@ -1,196 +1,297 @@
 # 跳跳猫 TiaoTiaoMao
 
-程序名、仓库名和包名都是 `tiaotiaomao`。旧名 `multihop` 仍然可用：`multihop` 这个二进制和 `MULTIHOP_*` 环境变量都保留为兼容别名，用到时会提示改名。
+<img src="docs/images/tiaotiaomao-banner.webp" alt="跳跳猫 · 自托管短链管理，一只橘白猫跃过三个链环" width="100%" />
 
-这个仓库已有核心骨架、两个插件（监测插件（拨测）和 Cloudflare 插件）、存储层（SQLite）、跳转引擎、页面层、管理后台和 HTTP 服务。主程序启动后，带 Host 的请求会走完入口、中转、出口到目标链接的整条链路，两个插件的定时任务一直在跑，每一轮读当前配置（后台设置优先，其次环境变量），缺配置或被停用就跳过这一轮。Cloudflare 插件已接入 Cloudflare API：zone、被代理的 `@` 和 `*` 记录、灵活（flexible）SSL 模式和边缘证书（源站不需要证书，Cloudflare 用 HTTP 的 80 端口回源，所以服务器的 80 端口要转到本程序），添加和删除（含批量）经核心完成。配置项见 `docs/plugins/cloudflare.md` 和 `docs/plugins/monitor.md`，在后台「插件管理」里改，保存后不用重启。
+**跳跳猫** 是一款基于 **Rust、Axum 和 SQLite** 的自托管短链管理工具。每条短链都有固定的入口地址。网站迁移时，在后台更换目标网址，已经印在海报上的二维码和分享出去的链接仍然有效。
 
-在后台「域名池」添加域名后，默认手动设置 DNS 和宝塔或 Nginx 反代，再验证公网回源。入口用固定主机名，中转和出口用通配配置。启用并配置 Cloudflare 插件后，可以选择自动接入。配置步骤见[域名接入规格](docs/spec.md#域名接入)。
+<p align="center">
+  <a href="https://github.com/moeacgx/tiaotiaomao/releases/latest"><img src="https://img.shields.io/github/v/release/moeacgx/tiaotiaomao?style=for-the-badge&amp;logo=github&amp;label=Release&amp;color=6549db" alt="GitHub 最新版本" /></a>
+  <img src="https://img.shields.io/badge/Rust-Axum-20232a?style=for-the-badge&amp;logo=rust&amp;logoColor=white" alt="Rust 与 Axum" />
+  <img src="https://img.shields.io/badge/SQLite-003b57?style=for-the-badge&amp;logo=sqlite&amp;logoColor=white" alt="SQLite" />
+  <a href="https://github.com/moeacgx/tiaotiaomao/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/moeacgx/tiaotiaomao/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI" alt="主分支持续集成状态" /></a>
+</p>
 
-## 目标网址访问前提醒
+<p align="center">
+  <a href="#快速开始"><b>快速开始</b></a> ·
+  <a href="#创建第一条短链">创建第一条短链</a> ·
+  <a href="#部署配置">部署配置</a> ·
+  <a href="#api-与-mcp">API 与 MCP</a> ·
+  <a href="#版本更新">版本更新</a> ·
+  <a href="#文档索引">文档索引</a>
+</p>
 
-在「短链」新建或编辑时，给需要提醒的线路勾选「需 VPN 打开」。仅中国大陆公网访客选中这条线路时会看到目标域名和「继续访问」按钮。已有线路默认关闭。
+## 核心功能
 
-在后台「全局开关」填写可选的「VPN 购买链接」并点「保存设置」，所有访问前提醒页就会显示「获取 VPN」。点击后在新标签页打开购买网址，原页仍需手动点「继续访问」。购买链接默认留空，清空后保存即可隐藏购买按钮。
+- **短链管理**　按编号、名称、短码或目标网址搜索。批量调整分类或替换网址时，可以逐条预览改动。
+- **多线路与备用域名**　可按权重和可用性自动选线，也可以在最后一跳让访客手动选择。切换同站备用域名时保留路径、查询参数和片段。
+- **域名调度**　入口使用固定主机名，每次访问时重新选择中转和出口。支持手动接入、Cloudflare 自动接入和域名拨测。
+- **访问分析**　按短链或入口域名查看真人访问、蜘蛛访问和独立访客。首页展示访问趋势和最近访客，一次访问经过多次跳转只计一次。
+- **自动化**　脚本通过 HTTP API 管理短链，AI 客户端通过 MCP 调用工具。两者共用密钥、权限和调用记录。
 
-提醒与浏览统计共用下列访客地址来源，访客地址配置变更后重启生效。
+## 快速开始
 
-- **Cloudflare 直接回源**。程序按 TCP 对端核对 Cloudflare 官方网段，再读取 `CF-Connecting-IP` 和 `CF-IPCountry`。开启 Cloudflare 的 IP 地理位置功能并保留这两个头，国家代码 `CN` 即可触发提醒。
-- **宝塔或 Nginx 反代**。将 `TIAOTIAOMAO_TRUSTED_PROXIES` 设为与程序建立连接的反代 CIDR，多个用逗号分隔。同机回环示例为 `127.0.0.1/32,::1/128`。默认列表为空。反代必须用连接来源覆盖 `X-Real-IP`，禁止透传访客提交的同名头。前面还有 Cloudflare 时保留上述两个 CF 头，并让 `X-Real-IP` 传递 Cloudflare 边缘地址。如果 Nginx 已改写 `$remote_addr`，应使用 `$realip_remote_addr` 取得原始对端。
+管理后台、跳转服务和插件都编译在 `tiaotiaomao` 中，数据保存在 SQLite。只体验后台时，在本机启动程序即可。对外发布短链还需一个能配置 DNS 的域名。
+
+### 下载 Linux 版
+
+[最新版本](https://github.com/moeacgx/tiaotiaomao/releases/latest)提供 Linux x86_64（glibc）安装包。在空目录中用 Bash 下载并校验，看到校验结果为 `OK` 后再启动。
+
+```bash
+release=https://github.com/moeacgx/tiaotiaomao/releases/latest/download
+archive=tiaotiaomao-linux-x86_64.tar.gz
+curl -fLO "$release/$archive"
+curl -fLO "$release/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS && tar -xzf "$archive"
+```
+
+<details>
+<summary>从源码编译（含 Windows）</summary>
+
+安装 Rust 稳定版和本机 C 编译工具链。SQLite 随程序一起编译。
+
+```bash
+git clone https://github.com/moeacgx/tiaotiaomao.git
+cd tiaotiaomao
+cargo build --locked --release --bin tiaotiaomao
+```
+
+编译产物在 `target/release/`。Linux 下进入该目录后按下文启动。Windows 下在项目根目录用 PowerShell 7.1 或更高版本运行以下命令，然后打开下文的登录地址。
+
+```powershell
+$env:ADMIN_PASSWORD = Read-Host '设置初始管理员密码' -MaskInput
+$env:ADMIN_COOKIE_SECURE = 'false'
+.\target\release\tiaotiaomao.exe
+```
+
+</details>
+
+### 首次登录
+
+在程序所在目录运行以下 Bash 命令。密码在输入时隐藏，`ADMIN_COOKIE_SECURE=false` 仅用于本机 HTTP 调试。通过 HTTPS 部署时使用默认值 `true`。
+
+```bash
+read -rsp '设置初始管理员密码 ' ADMIN_PASSWORD
+echo
+ADMIN_PASSWORD="${ADMIN_PASSWORD:?请输入非空密码}" ADMIN_COOKIE_SECURE=false ./tiaotiaomao
+```
+
+打开 <http://127.0.0.1:3000/admin/login>，用 `admin` 和刚才输入的密码登录。首次在 **账号设置** 保存用户名或密码后，程序会从数据库读取账号信息，所有设备需重新登录。在此之前，每次启动都要提供 `ADMIN_PASSWORD`。
+
+## 创建第一条短链
+
+只需一个入口域名就能发布短链。下面以 `go.example.com` 为例，实际配置时换成自己的域名。
+
+1. 在 **域名池** 选择 **入口池**，填写根域名 `example.com` 和入口前缀 `go`，点击 **添加并配置接入**。保存后前缀固定。
+2. 打开 **域名接入**，将 `go.example.com` 解析到服务器。在宝塔或 Nginx 配置 HTTPS 证书，反向代理到 `http://127.0.0.1:3000` 并保留原始 `Host`。
+3. 点击 **验证域名**。状态从「待验证」变为「可用」后，进入 **短链 → 新建短链**。
+4. 填写名称和完整目标网址，选择刚验证的入口域名，打开方式选 **单网址**。保存后复制 **最终访问地址**，例如 `https://go.example.com/k7mt9p3`。
+
+打开短链，确认能到达目标页。在 **短链** 列表点击复制按钮右侧的二维码图标，即可在电脑或手机上查看二维码、复制完整短链。
+
+二维码在浏览器本地生成，内容是入口短链。以后在 **短链 → 编辑** 更换目标网址，原短链和已分享的二维码都会指向新地址。
+
+> 二维码功能在 v1.8.0 之后加入。使用 v1.8.0 安装包时，可按上文的「从源码编译」步骤体验该功能。
+
+### 中转和出口如何工作
+
+以单网址直接跳转为例，**入口固定，中转和出口可选**。每次访问都会重新选择可用的中转和出口域名。
+
+```mermaid
+flowchart LR
+    A["固定入口"] -->|有可用中转且层数大于 0| B["逐层中转"]
+    A -->|跳过中转| C{"有可用出口？"}
+    B --> C
+    C -->|有| D["出口域名"]
+    C -->|无| E["目标网址"]
+    D --> E
+```
+
+每条短链默认中转 2 层，可设为 0。出口单独计算。接入中转或出口时，DNS、反代和 HTTPS 证书都要覆盖 `*.根域名`，以便每次使用随机子域。详见[域名接入](docs/spec.md#域名接入)和[跳转规则](docs/spec.md#一次访问)。
+
+## 部署配置
+
+程序的监听地址用于接收反代转发的请求，公网地址用于生成短链和验证域名。例如 Nginx 对外提供 HTTPS 443 时，程序仍可监听本机的 3000 端口。
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `ADMIN_USERNAME` | `admin` | 初始管理员用户名 |
+| `ADMIN_PASSWORD` | 首次保存账号前必填 | 初始管理员密码 |
+| `ADMIN_COOKIE_SECURE` | `true` | 仅通过 HTTPS 发送后台会话 Cookie |
+| `TIAOTIAOMAO_BIND` | `127.0.0.1` | 服务监听地址 |
+| `TIAOTIAOMAO_PORT` | `3000` | 服务监听端口 |
+| `TIAOTIAOMAO_PUBLIC_SCHEME` | `https` | 公网访问协议，可改为 `http` |
+| `TIAOTIAOMAO_PUBLIC_PORT` | 协议默认端口 | 公网访问端口，标准端口在短链中省略 |
+| `TIAOTIAOMAO_DB_PATH` | `./tiaotiaomao.db` | SQLite 数据库路径，相对路径以启动目录为准 |
+| `TIAOTIAOMAO_SESSION_HOURS` | `168` | 后台会话闲置超时时长（小时） |
+
+长期部署建议将 `TIAOTIAOMAO_DB_PATH` 设为固定的绝对路径。账号、短链、域名、插件配置、统计和有效会话都保存在同一个数据库中。普通重启会保留有效会话。
+
+<details>
+<summary>Nginx 反向代理与 Cloudflare 接入</summary>
+
+在已配置域名和证书的 Nginx 站点中，将请求转发给同机的跳跳猫。程序按 `Host` 识别入口和后续每一跳。
 
 ```nginx
-proxy_set_header Host $host;
-proxy_set_header X-Real-IP $remote_addr;
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
 ```
 
-- **普通公网访问或没有 Cloudflare 国家头**。下载 [DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite) 的免费 IPv4/IPv6 CSV 文件，把 `TIAOTIAOMAO_GEOIP_CSV` 指向本地 `.csv.gz` 或解压后的 `.csv` 绝对路径。每行依次为起始地址、结束地址、两位国家代码，无表头。数据由 [DB-IP](https://db-ip.com/) 提供，按 CC BY 4.0 授权。可按月替换文件后重启。程序仅在本地查询，缺少数据或解析失败时按未知地区继续访问。
+也可以在 **插件管理 → Cloudflare** 填写 API 令牌、账号 ID 和源站 IP，再在 **域名接入** 选择 **Cloudflare 自动接入**。插件配置代理 DNS 记录和灵活 SSL 模式，确认边缘证书后再验证公网回源。若提示切换 NS，请在域名注册商处修改后重试。
 
-## 版本和命令行
+灵活模式下，访客到 Cloudflare 使用 HTTPS，Cloudflare 到源站使用明文 HTTP。源站需将 **80 端口** 的请求转发给跳跳猫并保留 `Host`。后台插件设置优先于环境变量，保存后下次调用即生效。详见 [Cloudflare 插件](docs/plugins/cloudflare.md)。
 
-当前准备发布的版本是 1.8.0。程序里的版本号从 `Cargo.toml` 的 `version` 读取。
+</details>
 
-```text
-tiaotiaomao                    启动服务（默认）
-tiaotiaomao update [选项]      从 GitHub Releases 检查并更新到最新版本
-tiaotiaomao mcp [选项]         启动 MCP 服务（stdio），让 AI 助手通过 /api/v1 管理网址
-tiaotiaomao --version          打印 tiaotiaomao 1.8.0（也可用 -V 或 version）
-tiaotiaomao --help             中文帮助（也可用 -h 或 help）
+### 目标网址访问前提醒
 
-multihop ...                   旧名，与上面完全一样；启动时提示已更名
-```
+在短链的目标线路上勾选 **需 VPN 打开** 后，选中该线路的中国大陆公网访客会先看到目标域名，点击 **继续访问** 后跳转。在 **全局开关** 保存可选的 **VPN 购买链接**，提醒页会显示 **获取 VPN**，在新标签页打开。清空并保存即可隐藏该按钮。
 
-后台每个页面的页头右上角，挨着「当前账号」，显示当前版本号和「检查更新」。
+<details>
+<summary>配置访客地址和地区识别</summary>
 
-## 发版流程
+访问提醒和浏览统计共用访客地址。修改环境变量后重启服务。
 
-发版全自动，人只做三步：
+- **宝塔或 Nginx 反代**。将 `TIAOTIAOMAO_TRUSTED_PROXIES` 设为直接连接程序的反代 CIDR，默认留空。同机示例为 `127.0.0.1/32,::1/128`。按上面的配置覆盖 `X-Real-IP`，避免透传访客填写的同名请求头。
+- **Cloudflare 回源**。启用 IP 地理位置并保留 `CF-Connecting-IP` 和 `CF-IPCountry`。程序核对上一跳属于 Cloudflare 官方网段后才读取这两个头。中间还有 Nginx 时，`X-Real-IP` 应传递 Cloudflare 边缘地址。若已改写 `$remote_addr`，请改用 `$realip_remote_addr`。
+- **普通公网访问或缺少国家头**。下载 [DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite) 的 IPv4/IPv6 数据，将 `TIAOTIAOMAO_GEOIP_CSV` 指向本地 `.csv.gz` 或 `.csv` 绝对路径。每行依次为起始地址、结束地址和两位国家代码，无表头。数据由 [DB-IP](https://db-ip.com/) 提供，按 CC BY 4.0 授权。
 
-1. 更新 `Cargo.toml` 里的版本，提 PR 合并到 `main`。
-2. 在 `main` 上给该版本打标签并推送，例如本次为 `git tag v1.8.0 && git push origin v1.8.0`。标签必须和 `Cargo.toml` 的版本一致（`v` 加版本号），不一致工作流会报错停下。
-3. `.github/workflows/release.yml` 自动构建并发布 Release：编译 Linux x86_64，打包成固定名字的安装包，生成 `SHA256SUMS`，发布到 GitHub Release，说明是中文，写明这个版本的改动、两种升级方式和配置注意事项。
+仅识别为 `CN` 的公网地址触发提醒。地区未知或地址库加载失败时按常规流程访问。最近访客的 IP 默认脱敏，可通过 `TIAOTIAOMAO_STORE_IP` 选择 `masked`、`full` 或 `off`。详见[浏览统计](docs/spec.md#浏览统计)。
 
-也可以在 GitHub 的 Actions 页面手动运行 Release 工作流，填一个已经存在的标签，用来重新发布。
-
-Release 里只发布 Linux 的包，文件名固定（内置更新按这些名字找，不要改）：
-
-| 文件 | 内容 |
-| --- | --- |
-| `tiaotiaomao-linux-x86_64.tar.gz` | `tiaotiaomao`（目标 `x86_64-unknown-linux-gnu`） |
-| `multihop-linux-x86_64.tar.gz` | 同一份二进制的兼容包，里面的程序名是旧名 `multihop`；v1.0.0 及更早的版本只认这个名字 |
-| `SHA256SUMS` | 上面两个文件的 SHA-256 |
-
-每次发布两个包都产出，旧版才能从 v1.0.0 平滑升上来。新版更新器先找 `tiaotiaomao-*`，找不到再用 `multihop-*`。
-
-## 后台账号和登录会话
-
-从后台左下角的「账号设置」可以修改用户名或密码。两项都需要当前密码，改密码还要确认新密码。保存任一项后，所有设备都要重新登录。
-
-账号设置的保存按钮在页面脚本就绪后可用。保存确认后，页面回到登录页并显示成功提示。填写错误时请查看表单中的说明。若页面提示无法确认保存结果，可先到登录页核对账号。
-
-首次保存前沿用 `ADMIN_USERNAME`（默认 `admin`）和必填的 `ADMIN_PASSWORD`。保存成功后，以程序 SQLite 数据库中的用户名和 Argon2 密码哈希为准。升级时保留现有数据库文件即可。
-
-登录会话也保存在同一个 SQLite 数据库（表 `admin_sessions`）。普通重启或升级会保留有效会话，退出登录只结束当前设备的会话。
-
-不活动多久过期由环境变量 `TIAOTIAOMAO_SESSION_HOURS` 决定（旧名 `MULTIHOP_SESSION_HOURS` 仍可用），单位是小时，默认 `168`（七天），写 0 或非数字时按默认值处理。改动后重启服务生效。
-
-Cookie 的名字不变，标记 HttpOnly、SameSite=Lax，路径 `/admin`；Secure 标记仍由 `ADMIN_COOKIE_SECURE` 控制，默认 `true`，本地调试可设为 `false`。
-
-## 怎么升级
-
-**方式一：手动下载替换。** 停掉服务，下载安装包，用里面的 `tiaotiaomao` 替换原来的程序，再启动。启动时会自动迁移数据库，升级前建议备份数据库文件。Windows 没有发布安装包，请自行编译（`cargo build --release`）后替换 `tiaotiaomao.exe`。
-
-**方式二：用内置更新（Linux）。** 两个入口，做的是同一件事：访问 GitHub Releases 的最新版本，下载安装包和 `SHA256SUMS`，校验 SHA-256，通过才替换程序。校验不通过、下载失败、替换失败都会中止，原来的程序不受影响。
-
-- 后台：页头右上角版本号旁的「检查更新」。已是最新版本会提示当前版本；有新版本会弹出页内确认框，写明当前版本、新版本、发布时间和更新说明摘要，点「立即更新」，程序下载、校验、替换后自己重启，页面会提示「正在重启，几秒后自动刷新」并在服务恢复后自动刷新；点「稍后」就关掉。
-  后台还会自动检查：每次打开后台页面时看一下上次检查的时间（浏览器 localStorage 的 `tiaotiaomao:last-update-check`，旧键 `multihop:last-update-check` 仍会读），满 24 小时才查一次，不轮询；有新版本才弹出上面的确认框，没有新版本、没有 Release 或出错都不打扰。手动点「检查更新」不受这个限制，任何时候都真的去查，查完刷新时间。
-- 命令行：
-
-  ```text
-  tiaotiaomao update --check     只检查有没有新版本，不下载
-  tiaotiaomao update             有新版本就问一句，确认后下载、校验、替换
-  tiaotiaomao update --yes       不询问，直接更新
-  tiaotiaomao update --force     版本相同时也重新安装一次
-  ```
-
-  命令行更新只替换程序文件，不会重启服务：替换完成后请自己重启服务，新版本才生效。仓库还没有 Release、或者没有网络时，命令会用中文说明情况，不会崩溃。
-
-替换方式：
-
-- Linux：新程序先写成同目录下的 `.new` 文件、设成可执行，原程序复制成 `.old`，再用原子 rename 把新程序覆盖到原位置，然后重新启动。
-- Windows：检查新版本照常可用，但不发布 Windows 安装包，所以不能自动更新，后台会提示「当前是 Windows，自动更新只支持 Linux，请手动下载替换」，不显示「立即更新」。代码里仍保留 Windows 的替换逻辑（正在运行的 exe 不能覆盖但可以改名：当前程序改名为 `tiaotiaomao.exe.old`、新程序写到原位置、第二步失败就把 `.old` 改回去），暂时没有对应的安装包用到它。
-
-旧程序保留为 `.old` 文件，作为退路；下次更新时会先删除它。
-
-服务启动时不会联网检查更新。程序只在这三种情况访问 GitHub：后台页面每天自动检查一次、你点「检查更新」、你运行 `tiaotiaomao update`。请求里只带一个固定的 User-Agent（`tiaotiaomao-updater/版本号`）。其他平台（非 Linux x86_64 glibc）会提示「暂不支持在当前平台自动更新，请手动下载」。
-
-环境变量 `TIAOTIAOMAO_UPDATE_DISABLE=1`（或 `true`，旧名 `MULTIHOP_UPDATE_DISABLE` 同样有效）关闭内置更新：`tiaotiaomao update` 直接报「内置更新已被禁用」，后台不显示「检查更新」，也不会自动检查，两个更新接口一律拒绝；版本号仍然显示。
+</details>
 
 ## API 与 MCP
 
-后台每个网址有一个编号（短链列表的「编号」列，编辑页标题里的「编号 #id」），对外 API 和 MCP 都用它指这一条网址。
+在 **API 与 MCP → 调用密钥 → 创建密钥** 为每个客户端单独创建一把密钥。以 `mh_` 开头的明文只显示一次，请当场保存。新密钥默认勾选三项读取权限，修改短链需额外勾选 `urls:write`。
 
-**创建密钥。** 登录后台，打开「API 与 MCP」（`/admin/api-mcp`），在默认的「调用密钥」页点「创建密钥」，填名称（一个程序一把，出问题时可以单独禁用或删除），勾选这个程序需要的权限，过期时间可以不填（不过期）：
+### 通过 API 查询短链
 
-- `urls:read`：查看和列出网址
-- `urls:write`：新增、修改、删除、换链接，要明确勾选才授予
-- `stats:read`：查看访问统计
-- `domains:read`：查看域名池
+在本机的另一个 Bash 终端输入密钥，先查看当前权限，再列出前 10 条短链。返回结果中的 `id` 是后台显示的**编号**，`short_url` 是可以分享的**短链**。
 
-默认只勾三个读权限，写权限要自己勾。密钥以 `mh_` 开头，只在创建后显示一次，请当场复制保存；库里只存哈希，丢了只能删除后重建。已有密钥沿用原有授权和有效期。权限不足时 API 返回 403，远程 MCP 只列出有权限的工具，越权调用返回工具错误。禁用、到期或删除后，两个通道都会拒绝认证。
-
-点「编辑」可以改名、调整权限或勾选「修改有效期」重新设置过期时间，清空时间表示长期有效。API 和 MCP 继续使用同一把密钥，下一次请求按新设置授权。已禁用的密钥仍需单独启用。
-
-点密钥旁的「API 对接」或「MCP 接入」，可来回切换并核对同一把密钥的名称、编号、状态、权限和有效期。示例中的 `mh_你的密钥` 要在本地替换。在线试用需手动粘贴，切换密钥或离开试用会清空输入。
-
-**调用 API。** 接口在后台同一个地址的 `/api/v1` 下，只认密钥（`Authorization: Bearer <密钥>` 或 `X-API-Key`），不认后台登录：
-
-```text
-GET    /api/v1/context               当前密钥的名称、权限、过期时间和版本号
-GET    /api/v1/urls                  列表（?q= 搜索、?category= 分类、?page= 和 ?page_size= 分页）
-POST   /api/v1/urls                  新增（name、link、entry_domain 必填）
-GET    /api/v1/urls/{id}             查询
-PATCH  /api/v1/urls/{id}             局部修改
-DELETE /api/v1/urls/{id}             删除
-POST   /api/v1/urls/{id}/rotate      换目标链接，body 是 {"link": "..."}，编号和短码不变，返回 previous_link
-GET    /api/v1/urls/{id}/stats       最近几天的访问，?days=7（1 到 366）
-GET    /api/v1/domains               域名池
-GET    /api/v1/openapi.json          OpenAPI 3.0 文档，不需要密钥
+```bash
+read -rsp '输入调用密钥 ' TIAOTIAOMAO_API_TOKEN
+echo
+api=http://127.0.0.1:3000/api/v1
+curl -fsS -H "Authorization: Bearer $TIAOTIAOMAO_API_TOKEN" "$api/context"
+curl -fsS -H "Authorization: Bearer $TIAOTIAOMAO_API_TOKEN" "$api/urls?page_size=10"
 ```
 
-```text
-curl -H "Authorization: Bearer mh_你的密钥" http://127.0.0.1:3000/api/v1/urls
-curl -X POST -H "Authorization: Bearer mh_你的密钥" -H "Content-Type: application/json"   -d '{"link":"https://example.com/b"}' http://127.0.0.1:3000/api/v1/urls/12/rotate
+<details>
+<summary>接口、权限和更换目标网址示例</summary>
+
+以下路径相对于 `/api/v1`。认证支持 `Authorization: Bearer <密钥>` 或 `X-API-Key`。后台的 **API 对接** 提供 curl、Python、JavaScript 示例和在线试用。
+
+| 方法与路径 | 所需权限 | 用途 |
+| --- | --- | --- |
+| `GET /context` | 任意有效密钥 | 查看名称、权限、有效期和版本 |
+| `GET /urls` | `urls:read` | 用 `q` 搜索、`category` 筛选、`page` 和 `page_size` 分页 |
+| `GET /urls/{id}` | `urls:read` | 按编号查询短链 |
+| `POST /urls` | `urls:write` | 新增短链，填写 `name`、`link` 和 `entry_domain` |
+| `PATCH /urls/{id}` | `urls:write` | 局部修改 |
+| `POST /urls/{id}/rotate` | `urls:write` | 更换目标网址并返回 `previous_link` |
+| `DELETE /urls/{id}` | `urls:write` | 删除短链 |
+| `GET /urls/{id}/stats` | `stats:read` | 查询最近 `days` 天的统计，默认 7，范围 1 到 366 |
+| `GET /domains` | `domains:read` | 查看域名池 |
+| `GET /openapi.json` | 公开 | 获取 OpenAPI 3.0 文档 |
+
+例如，将编号 `12` 的短链指向新网址。请先将编号和目标替换为实际值。操作成功后，编号和短码保持不变。
+
+```bash
+curl -fsS -X POST "$api/urls/12/rotate" \
+  -H "Authorization: Bearer $TIAOTIAOMAO_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"link":"https://example.com/new"}'
 ```
 
-出错时统一返回 `{"error":{"code":"...","message":"..."}}`：401 `unauthorized`、403 `forbidden`、404 `not_found`、409 `conflict`、422 `invalid`、400 `bad_json`。校验规则和后台表单是同一套。
+错误响应形如 `{"error":{"code":"forbidden","message":"…"}}`。`401` 表示认证失败，`403` 表示权限不足，`404` 表示资源不存在，`409` 表示冲突，`400` 或 `422` 分别表示 JSON 格式或参数有误。
 
-写入接口（`POST`、`PATCH`、`DELETE`）可以带 `Idempotency-Key` 请求头（1 到 64 个字符）。同一把密钥、同一个值，24 小时内重复调用且参数相同，直接返回第一次的结果，不会重复执行；参数不同返回 409 `conflict`。
+</details>
 
-**API 对接页与接口文档。** 「API 与 MCP」里的「API 对接」面向写程序、脚本和定时任务的开发者：接入说明、全部接口的 curl / Python（requests）/ JavaScript（fetch）示例、常见场景脚本（批量新增并保存编号、定时更换目标链接、读取统计、按编号编辑或删除）和在线试用。机器可读的 OpenAPI 3.0 文档在 `GET /api/v1/openapi.json`，不需要密钥，可以直接导入代码生成工具；页面和文档由同一份接口表生成，不会一边加了接口另一边漏掉。
+### 接入 MCP 客户端
 
-**接入远程 MCP。** 后台同一个地址的 `POST /mcp` 就是 MCP 服务（Streamable HTTP，JSON-RPC），认证和接口一样用密钥。Codex 在 `~/.codex/config.toml` 里加：
+远程客户端使用 **MCP 接入** 页给出的 HTTPS 地址（`POST /mcp`，Streamable HTTP）。将密钥放入客户端环境变量 `TIAOTIAOMAO_MCP_KEY`，把示例域名替换为自己的站点。重启客户端后，调用 `tiaotiaomao_context` 核对身份和权限。
+
+<details>
+<summary>Codex、Cursor 和本地 stdio 配置</summary>
+
+**Codex** · `~/.codex/config.toml`
 
 ```toml
 [mcp_servers.tiaotiaomao]
-url = "https://你的站点/mcp"
+url = "https://admin.example.com/mcp"
 bearer_token_env_var = "TIAOTIAOMAO_MCP_KEY"
 ```
 
-Cursor 在 `~/.cursor/mcp.json` 里加：
+**Cursor** · `~/.cursor/mcp.json`
 
 ```json
 {
   "mcpServers": {
     "tiaotiaomao": {
-      "url": "https://你的站点/mcp",
+      "url": "https://admin.example.com/mcp",
       "headers": { "Authorization": "Bearer ${env:TIAOTIAOMAO_MCP_KEY}" }
     }
   }
 }
 ```
 
-两种客户端都在环境变量 `TIAOTIAOMAO_MCP_KEY` 里放密钥（旧名 `MULTIHOP_MCP_KEY` 仍可用），不写进配置文件，改完重启客户端。工具共九个：`tiaotiaomao_context`（核对当前身份和权限，旧名 `multihop_context` 仍可调用）、`list_urls`、`get_url`、`create_url`、`update_url`、`rotate_url`、`delete_url`、`get_url_stats`、`list_domains`。`tools/list` 只列出这把密钥有权限的工具。写工具必须带 `request_id`（1 到 64 个字符），规则和 `Idempotency-Key` 一样：只在重试同一个操作时复用。`GET /mcp` 返回 405。
-
-**接入 `tiaotiaomao mcp`（stdio）。** 也可以在本机启动 stdio 的 MCP 服务，工具和规则与 `/mcp` 相同：
+**本地 stdio** · 将 `tiaotiaomao` 加入 `PATH`，在客户端环境中设置 `TIAOTIAOMAO_API_URL`（例如 `http://127.0.0.1:3000`）和 `TIAOTIAOMAO_API_TOKEN`，再使用以下配置。命令行也支持 `--url` 和 `--token`。
 
 ```json
 {
   "mcpServers": {
     "tiaotiaomao": {
       "command": "tiaotiaomao",
-      "args": ["mcp", "--url", "http://127.0.0.1:3000", "--token", "mh_你的密钥"]
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-`--url` 和 `--token` 也可以改用环境变量 `TIAOTIAOMAO_API_URL`、`TIAOTIAOMAO_API_TOKEN`（旧名 `MULTIHOP_API_URL`、`MULTIHOP_API_TOKEN` 仍可用）。标准输出只写协议，日志在标准错误。
+远程 MCP 只列出已授权的工具。本地 stdio 会列出全部工具，调用时由 API 校验权限。
 
-**调用记录。** 「API 与 MCP」的「调用记录」按时间列出已认证的调用。远程 MCP 工具记在 MCP 通道，本地 stdio 通过 API 请求后台，记在 API 通道。记录包括密钥、通道（MCP 或 API）、工具或接口、网址编号、结果和原因、`request_id`、耗时，可以按密钥、通道、结果筛选。只记录元数据，不记录密钥和请求体。保留最近 30 天且最多 10000 条，超出自动清理。
+| 用途 | 工具 |
+| --- | --- |
+| 身份与权限 | `tiaotiaomao_context`（兼容 `multihop_context`） |
+| 查询短链 | `list_urls`、`get_url` |
+| 修改短链 | `create_url`、`update_url`、`rotate_url`、`delete_url` |
+| 统计与域名 | `get_url_stats`、`list_domains` |
+
+</details>
+
+**写入重试**　API 写请求可带 `Idempotency-Key`，MCP 写工具必须提供 `request_id`，长度均为 1 到 64 个字符。同一把密钥在 24 小时内以相同标识重试相同请求时，服务返回首次结果。用同一标识提交不同参数会发生冲突。
+
+**密钥管理**　在后台可修改密钥名称、权限和有效期，或禁用、删除密钥。变更从下一次请求生效。**调用记录** 按密钥、通道和结果筛选，保留最近 30 天、最多 10,000 条。远程工具记为 MCP，本地 stdio 记为 API。详见[接口与鉴权机制](docs/architecture.md#对外-api-和-mcp)。
+
+## 版本更新
+
+升级前备份 SQLite 数据库。启动时程序会自动迁移现有数据。可用 `./tiaotiaomao --version` 查看当前版本，用 `./tiaotiaomao --help` 查看命令说明。
+
+- **后台更新**　Linux x86_64（glibc）在页头点击 **检查更新 → 立即更新**。程序下载、校验、替换并自动重启，服务恢复后页面会刷新。
+- **命令行更新**　在上述平台运行 `./tiaotiaomao update --check` 检查版本，运行 `./tiaotiaomao update` 确认安装。替换完成后手动重启服务。
+- **手动更新**　停止服务，替换可执行文件，沿用原数据库路径并重新启动。Windows 等其他平台可从源码编译对应版本。
+
+<details>
+<summary>更新选项、旧版迁移和发版流程</summary>
+
+打开后台页面时，如果距上次检查已满 24 小时，浏览器会自动检查更新。手动检查可随时触发。设置 `TIAOTIAOMAO_UPDATE_DISABLE=1` 或 `true` 可关闭后台和命令行的内置更新。
+
+`update --yes` 跳过确认，`update --force` 允许重装相同版本。更新器依据 `SHA256SUMS` 校验安装包后才替换程序，旧程序保留为 `.old`，直到下次更新。
+
+旧命令 `multihop` 和 `MULTIHOP_*` 环境变量仍可用，新变量优先。未指定数据库路径且启动目录只有旧库 `multihop.db` 时，程序会继续使用它。
+
+**维护者发版**
+
+1. 更新 [Cargo.toml](Cargo.toml) 中的版本号，同步 [Cargo.lock](Cargo.lock)，通过 PR 合入 `main`。
+2. 给对应提交打上与版本号一致的 `vX.Y.Z` 标签，并将该标签推送到 GitHub。
+3. [Release 工作流](.github/workflows/release.yml)核对版本、构建并发布 `tiaotiaomao-linux-x86_64.tar.gz`、兼容包 `multihop-linux-x86_64.tar.gz` 和 `SHA256SUMS`。重新发布时，可在 Actions 中手动指定已有标签。
+
+</details>
 
 ## 文档索引
 
-- [AGENTS.md](AGENTS.md)：改动规则，以及核心和插件的边界
-- [docs/architecture.md](docs/architecture.md)：服务器形态、核心、三个域名池、三个全局开关、插件宿主
-- [docs/spec.md](docs/spec.md)：入口、中转、出口、页面开关、调度、网址和分类
-- [docs/plugins/monitor.md](docs/plugins/monitor.md)：域名监测插件
-- [docs/plugins/cloudflare.md](docs/plugins/cloudflare.md)：Cloudflare 插件
+- [域名接入](docs/spec.md#域名接入) · [目标网址与选线](docs/spec.md#目标网址) · [常见访问错误](docs/spec.md#访问不到时)
+- [域名监测插件](docs/plugins/monitor.md) · [Cloudflare 插件](docs/plugins/cloudflare.md)
+- [系统架构](docs/architecture.md) · [功能规格](docs/spec.md) · [开发约定](AGENTS.md)

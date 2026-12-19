@@ -1,0 +1,28 @@
+<div id="url-qr-modal" class="modal modal-blur mh-dialog" tabindex="-1"
+     aria-labelledby="url-qr-title" aria-describedby="url-qr-name url-qr-address">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="url-qr-title" class="modal-title">
+          <span class="dialog-badge dialog-badge-primary" aria-hidden="true">
+            <svg class="icon"><use href="#icon-qrcode"/></svg>
+          </span>
+          短链二维码
+        </h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭二维码"></button>
+      </div>
+      <div class="modal-body">
+        <div class="url-qr-caption">
+          <span id="url-qr-id" class="badge bg-blue-lt"></span>
+          <strong id="url-qr-name"></strong>
+        </div>
+        <div id="url-qr-picture" role="img" aria-labelledby="url-qr-name url-qr-title"></div>
+        <div id="url-qr-address"></div>
+        <button type="button" class="btn btn-primary" data-action="copy">
+          <svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg>复制短链
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/admin/static/qrcode.js"></script>
