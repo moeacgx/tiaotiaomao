@@ -968,6 +968,84 @@ textarea.form-control {
   width: 15px;
   height: 15px;
 }
+.url-list-card .addr-cell {
+  gap: 4px;
+}
+.url-list-card .addr-cell .btn {
+  min-width: 28px;
+}
+.url-list-card .addr-cell .btn .icon {
+  width: 16px;
+  height: 16px;
+}
+[data-action="url-qr"]:is(:hover, :focus-visible) {
+  background: var(--mh-primary);
+  color: #fff;
+}
+#url-qr-modal .modal-dialog {
+  width: calc(100% - 24px);
+  max-width: 380px;
+  margin-inline: auto;
+}
+#url-qr-modal .modal-header {
+  min-height: 0;
+  padding: 16px 20px;
+}
+#url-qr-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-height: none;
+  padding: 22px 20px 24px;
+}
+.url-qr-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+#url-qr-name {
+  color: var(--mh-text);
+  font-size: 18px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#url-qr-picture {
+  flex: none;
+  width: min(259px, 100%);
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--mh-line);
+  background: #fff;
+}
+#url-qr-picture svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  shape-rendering: crispEdges;
+}
+#url-qr-address {
+  max-width: 100%;
+  color: #3a4a8c;
+  font: 14px/1.5 ui-monospace, Consolas, monospace;
+  text-align: center;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+#url-qr-modal .modal-body .btn {
+  width: min(259px, 100%);
+  min-height: 38px;
+}
+@media (max-height: 510px) {
+  #url-qr-modal .modal-body {
+    gap: 10px;
+    padding: 12px 16px;
+  }
+  #url-qr-picture {
+    width: min(212px, 100%);
+  }
+}
 .addr-flag {
   display: inline-flex;
   flex: none;
@@ -1370,11 +1448,19 @@ textarea.form-control {
     flex: none;
     margin-left: 2px;
   }
-  .url-card-actions .btn,
-  .url-card-addr .btn {
+  .url-card-actions .btn {
     min-width: 32px;
     min-height: 32px;
     padding: 4px 6px;
+  }
+  .url-card-addr .addr-cell .btn {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 4px 6px;
+  }
+  .url-card-addr .addr-cell .btn .icon {
+    width: 18px;
+    height: 18px;
   }
   /* 备注默认单行省略，点一下展开看全文；触屏没有悬停，点击就是展开 */
   .url-card-note {

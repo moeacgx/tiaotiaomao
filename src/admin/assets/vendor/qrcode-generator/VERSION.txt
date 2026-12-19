@@ -1,0 +1,7 @@
+qrcode-generator 2.0.4（MIT）
+来源：https://www.npmjs.com/package/qrcode-generator/v/2.0.4
+仅使用 npm 包中的 dist/qrcode.js 浏览器版本。
+
+SHA-256
+qrcode-generator-2.0.4.tgz  02E2E18A99A90B02DAD940851F59B7C3C5FD1AB79CBDECE8595CB06328878159
+dist/qrcode.js              79EC86F82856005B1C887905CFCCFCFBEC3821CA61C7FD5A952FAA5F778F791C

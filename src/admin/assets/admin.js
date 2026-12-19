@@ -413,6 +413,7 @@
 
   // ---------- 点击动作 ----------
   var actions = {
+    'url-qr': showUrlQr,
     'copy': function (el) {
       Promise.resolve(copyText(el.dataset.text)).then(function (ok) {
         if (ok) { toast('已复制：' + el.dataset.text); } else { toast('复制失败，请手动选中复制', 'err'); }
@@ -802,6 +803,43 @@
   }
 
   // ---------- 短链页 ----------
+  function showUrlQr(button) {
+    var dialog = $('#url-qr-modal');
+    var Modal = modalClass();
+    if (!dialog || !Modal || !window.qrcode) {
+      toast('二维码组件加载失败，请刷新页面后重试', 'err');
+      return;
+    }
+
+    // 编辑后表格行和卡片会被原位替换，每次从当前记录读取完整的入口短链。
+    var row = button.closest('[data-id]');
+    var address = $('.addr-link', row).getAttribute('href');
+    try {
+      var qr = window.qrcode(0, 'M');
+      qr.addData(address);
+      qr.make();
+      // SVG 只包含编码器生成的图形，四周保留四个模块的白边。
+      $('#url-qr-picture').innerHTML = qr.createSvgTag({ cellSize: 1, margin: 4, scalable: true });
+    } catch (err) {
+      toast('二维码生成失败，请复制短链后重试', 'err');
+      return;
+    }
+    $('#url-qr-id').textContent = '#' + row.dataset.id;
+    $('#url-qr-name').textContent = row.dataset.name;
+    $('#url-qr-address').textContent = address;
+    $('[data-action="copy"]', dialog).dataset.text = address;
+
+    var Tooltip = window.tabler?.Tooltip || window.bootstrap?.Tooltip;
+    Tooltip?.getInstance(button)?.hide();
+    dialog.addEventListener('shown.bs.modal', function () {
+      $('.btn-close', dialog).focus();
+    }, { once: true });
+    dialog.addEventListener('hidden.bs.modal', function () {
+      button.focus({ preventScroll: true });
+    }, { once: true });
+    Modal.getOrCreateInstance(dialog).show(button);
+  }
+
   function initUrls() {
     var openEditor = initUrlEditors(updateList);
     var filter = $('#category-filter');
