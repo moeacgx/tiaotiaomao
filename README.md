@@ -35,13 +35,18 @@ docker run -d \
   --name tiaotiaomao \
   --restart unless-stopped \
   -p 3000:3000 \
-  -e ADMIN_PASSWORD='请替换为强密码' \
   -e ADMIN_COOKIE_SECURE=false \
   -v tiaotiaomao-data:/data \
   tiaotiaomao:latest
 ```
 
-打开 <http://127.0.0.1:3000/admin/login>，使用用户名 `admin` 和上面设置的密码登录。
+首次启动会自动生成随机管理员密码。先查看启动日志：
+
+```bash
+docker logs tiaotiaomao
+```
+
+使用日志中的用户名和密码打开 <http://127.0.0.1:3000/admin/login> 登录，登录后建议在 **账号设置** 修改密码。
 
 `ADMIN_COOKIE_SECURE=false` 用于直接通过 HTTP 访问。接入 HTTPS 反向代理后，删除这一行即可。反向代理需要保留原始 `Host` 请求头。
 

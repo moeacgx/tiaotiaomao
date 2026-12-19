@@ -1,5 +1,6 @@
 use argon2::password_hash::{rand_core::OsRng, SaltString};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use rand::distributions::{Distribution, Uniform};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -85,9 +86,32 @@ impl AdminAuth {
             return Ok(Self::new(None));
         }
         let username = std::env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".to_string());
-        let password = std::env::var("ADMIN_PASSWORD").map_err(|_| {
-            AdminError::Internal("必须设置环境变量 ADMIN_PASSWORD，管理后台才能登录".to_string())
-        })?;
+        let password = match std::env::var("ADMIN_PASSWORD") {
+            Ok(password) if !password.is_empty() => password,
+            _ => {
+                let password = generate_startup_password();
+                let credentials = Credentials::from_password(username.clone(), &password)
+                    .map_err(|_| AdminError::Internal("无法对管理员密码做哈希".to_string()))?;
+                let account = VersionedCredentials {
+                    credentials,
+                    version: 0,
+                };
+                if sessions.replace_account(account).await? {
+                    tracing::warn!(
+                        username = %username,
+                        password = %password,
+                        "首次启动已生成管理员密码，请从服务日志中查看并登录后台，登录后在账号设置中修改密码"
+                    );
+                    return Ok(Self::new(None));
+                }
+                if sessions.account().await?.is_some() {
+                    return Ok(Self::new(None));
+                }
+                return Err(AdminError::Internal(
+                    "管理员账号初始化冲突，请重启服务".to_string(),
+                ));
+            }
+        };
         let credentials = Credentials::from_password(username, &password)
             .map_err(|_| AdminError::Internal("无法对管理员密码做哈希".to_string()))?;
         Ok(Self::new(Some(credentials)))
@@ -176,6 +200,17 @@ impl AdminAuth {
     }
 }
 
+const STARTUP_PASSWORD_LENGTH: usize = 24;
+const STARTUP_PASSWORD_CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+
+fn generate_startup_password() -> String {
+    let mut rng = rand::rngs::OsRng;
+    let indexes = Uniform::from(0..STARTUP_PASSWORD_CHARS.len());
+    (0..STARTUP_PASSWORD_LENGTH)
+        .map(|_| STARTUP_PASSWORD_CHARS[indexes.sample(&mut rng)] as char)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +222,19 @@ mod tests {
         assert!(creds.verify_password("secret123"));
         assert!(!creds.verify_password("wrong"));
         assert!(!creds.verify_password(""));
+    }
+
+    #[test]
+    fn startup_password_is_random_and_login_safe() {
+        let first = generate_startup_password();
+        let second = generate_startup_password();
+
+        assert_eq!(first.chars().count(), STARTUP_PASSWORD_LENGTH);
+        assert_eq!(second.chars().count(), STARTUP_PASSWORD_LENGTH);
+        assert_ne!(first, second);
+        assert!(first
+            .bytes()
+            .all(|byte| STARTUP_PASSWORD_CHARS.contains(&byte)));
     }
 
     #[tokio::test]
