@@ -561,15 +561,19 @@ pub async fn static_tabler_css() -> Response {
         .into_response()
 }
 
-pub async fn static_tabler_js() -> Response {
+fn javascript(source: &'static str) -> Response {
     (
         [(
             header::CONTENT_TYPE,
             "application/javascript; charset=utf-8",
         )],
-        templates::TABLER_JS,
+        source,
     )
         .into_response()
+}
+
+pub async fn static_tabler_js() -> Response {
+    javascript(templates::TABLER_JS)
 }
 
 pub async fn static_css() -> Response {
@@ -581,23 +585,13 @@ pub async fn static_css() -> Response {
 }
 
 pub async fn static_js() -> Response {
-    (
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        templates::ADMIN_JS,
-    )
-        .into_response()
+    javascript(templates::ADMIN_JS)
 }
 
 pub async fn static_chart_js() -> Response {
-    (
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        templates::CHART_JS,
-    )
-        .into_response()
+    javascript(templates::CHART_JS)
+}
+
+pub async fn static_qrcode_js() -> Response {
+    javascript(templates::QRCODE_JS)
 }
