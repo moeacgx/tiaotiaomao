@@ -235,7 +235,7 @@ API 对接由 `api_docs_templates.rs` 提供认证、JSON、错误、幂等和�
 
 管理后台和主程序在同一个 Rust 进程里，挂在 `/admin` 路径下，用 axum 提供服务端渲染的页面和 JSON 接口。
 
-尚未从后台保存账号设置时，用户名取环境变量 `ADMIN_USERNAME`，默认 `admin`。这时 `ADMIN_PASSWORD` 必须设置。首次从后台保存后，SQLite 的 `admin_account` 单行记录优先，数据库中存用户名、带随机盐的 Argon2 哈希和凭据版本。升级时自动建表，保留现有数据库和环境变量登录方式。保存成功后立即使用新凭据，重启后仍从同一份数据库读取。
+尚未从后台保存账号设置时，用户名取环境变量 `ADMIN_USERNAME`，默认 `admin`。首次启动如果没有设置 `ADMIN_PASSWORD`，程序会生成 24 位随机密码，写入 SQLite 的 `admin_account` 单行记录，并用 `WARN` 日志打印用户名和密码。管理员从日志查看密码登录后，应在后台账号设置中修改密码。显式设置 `ADMIN_PASSWORD` 时沿用该密码，直到从后台保存账号设置。数据库中存用户名、带随机盐的 Argon2 哈希和凭据版本。升级时自动建表，保留现有数据库和账号。保存成功后立即使用新凭据，重启后仍从同一份数据库读取。
 
 登录后的会话用 cookie 维持,标记 HttpOnly 和 SameSite=Lax,路径 `/admin`,默认七天不活动过期;有效期由 `TIAOTIAOMAO_SESSION_HOURS` 调整(旧名 `MULTIHOP_SESSION_HOURS` 仍可用),单位小时,默认 168。Cookie 的 Secure 标记从环境变量 `ADMIN_COOKIE_SECURE` 读取,默认为 `true`,本地调试时可设为 `false`。没登录时,除登录页外的管理路径一律拒绝。登录失败有基本限速:十五分钟内失败五次,封禁五分钟。
 
