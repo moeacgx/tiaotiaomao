@@ -9,6 +9,11 @@
   <a href="https://github.com/moeacgx/tiaotiaomao/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/moeacgx/tiaotiaomao/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI" alt="主分支持续集成状态" /></a>
 </p>
 
+<p align="center">
+  <a href="https://t.me/zhanzhangck"><img src="https://img.shields.io/badge/Telegram-站长仓库-blue?logo=telegram" alt="Telegram 频道：站长仓库" /></a>
+  <a href="https://t.me/vpsbbq"><img src="https://img.shields.io/badge/Telegram-NexHub_AI社区-blue?logo=telegram" alt="Telegram 交流群：NexHub AI 社区" /></a>
+</p>
+
 **跳跳猫** 是一个基于 Rust、Axum 和 SQLite 的自托管短链管理工具。短链入口固定，目标网址可以随时更换，已经分享出去的链接和二维码继续有效。
 
 ## ✨ 核心功能
