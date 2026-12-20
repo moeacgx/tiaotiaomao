@@ -142,16 +142,16 @@ code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  color: #fff;
-  background: linear-gradient(135deg, #385ee2, #5d7df5);
-  box-shadow: 0 4px 10px rgba(59, 94, 225, 0.28);
+  width: 46px;
+  height: 46px;
+  flex: none;
 }
-.brand-mark .icon {
-  width: 22px;
-  height: 22px;
+.brand-logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 6px rgba(53, 63, 112, 0.18));
 }
 .brand-sub {
   display: block;
@@ -2162,13 +2162,8 @@ textarea.form-control {
   border-bottom: 1px solid #eee;
 }
 .login-brand .brand-mark {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
-}
-.login-brand .brand-mark .icon {
-  width: 30px;
-  height: 30px;
+  width: 76px;
+  height: 76px;
 }
 .login-title {
   margin: 0;
@@ -2215,9 +2210,8 @@ textarea.form-control {
     margin-left: 12px;
   }
   .brand-mark {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
+    width: 38px;
+    height: 38px;
   }
   .brand-sub {
     display: none;

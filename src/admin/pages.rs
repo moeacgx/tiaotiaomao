@@ -595,3 +595,7 @@ pub async fn static_chart_js() -> Response {
 pub async fn static_qrcode_js() -> Response {
     javascript(templates::QRCODE_JS)
 }
+
+pub async fn static_logo() -> Response {
+    ([(header::CONTENT_TYPE, "image/png")], templates::LOGO_PNG).into_response()
+}

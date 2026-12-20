@@ -3,6 +3,10 @@
 <img src="docs/images/tiaotiaomao-banner.webp" alt="跳跳猫 · 自托管短链管理，一只橘白猫跃过三个链环" width="100%" />
 
 <p align="center">
+  <img src="docs/images/tiaotiaomao-logo.png" alt="跳跳猫 Logo" width="96" />
+</p>
+
+<p align="center">
   <a href="https://github.com/moeacgx/tiaotiaomao/releases/latest"><img src="https://img.shields.io/github/v/release/moeacgx/tiaotiaomao?style=for-the-badge&amp;logo=github&amp;label=Release&amp;color=6549db" alt="GitHub 最新版本" /></a>
   <img src="https://img.shields.io/badge/Rust-Axum-20232a?style=for-the-badge&amp;logo=rust&amp;logoColor=white" alt="Rust 与 Axum" />
   <img src="https://img.shields.io/badge/SQLite-003b57?style=for-the-badge&amp;logo=sqlite&amp;logoColor=white" alt="SQLite" />
