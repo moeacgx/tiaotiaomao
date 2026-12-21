@@ -139,7 +139,11 @@ Cloudflare 插件写入的 zone ID、`@` 和 `*` 记录 ID、证书状态存在 
 
 `PublicConfig` 用 `TIAOTIAOMAO_PUBLIC_SCHEME`（默认 `https`）和 `TIAOTIAOMAO_PUBLIC_PORT` 生成短链和后续跳的地址。未配置端口、HTTPS 配置 443 或 HTTP 配置 80 时，生成的地址省略端口。其余端口照写，路径、查询和片段原样保留。本地调试用 `http` 和测试端口。
 
-页面都是中文。0.5 秒页面用脚本在 500 毫秒后跳转，同时给出一个可点的链接，脚本不可用时还能手动继续。只跟随和嵌入 `http`、`https` 链接，其他协议的目标链接一律拒绝。每个响应都带 `Cache-Control: no-store`，因为每次访问都要重新抽。
+末跳的选线或提醒确定后，`VisitStore::insert` 按顺序给 `ShowTransit`、`ShowExitThenJump` 和 `ShowExitThenNest` 编号。每个停留页从本次访问的 `Hop` 读取序号和总数，跨域后从上一跳的落点继续。刷新同一页仍显示同一跳。
+
+`src/server/html.rs` 用 `stay.html` 渲染「正在跳转到目标页面」、跳数、进度条和「手动继续」链接。样式和绘图脚本随页面内嵌。页面先按 `PAGE_DISPLAY_DURATION` 注册 500 毫秒的跳转或嵌套计时器，再用 Canvas 绘制本跳的披风猫和链环。超过五跳时镜头跟随猫移动，进度条按总跳数计算。浏览器偏好减少动态效果时只绘制落地姿势。
+
+页面都是中文，脚本不可用时还能手动继续。只跟随和嵌入 `http`、`https` 链接，其他协议的目标链接一律拒绝。每个响应都带 `Cache-Control: no-store`，因为每次访问都要重新抽。
 
 ## 浏览统计
 
