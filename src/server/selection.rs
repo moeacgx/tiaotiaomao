@@ -9,7 +9,7 @@ use super::visitor::Visitor;
 use super::{
     count_visit, internal_error, invalid_target, is_web_url, serve_page, DayRanges, EntryHit,
     EntrySnapshot, Hop, HopAction, JumpEngine, PageAction, PublicConfig, PublicState, Reply,
-    StatusCode, StdRng, VisitStore,
+    StatusCode, StayProgress, StdRng, VisitStore,
 };
 use crate::storage::{Candidate, OpenMode, TargetHealth, TargetRecord, UrlRecord};
 
@@ -169,7 +169,7 @@ impl BoardPlan {
                 return;
             }
         }
-        hops.push(Hop { hostname, action });
+        hops.push(Hop::new(hostname, action));
     }
 
     pub(super) async fn respond(&self, state: &PublicState, path: &str, step: Step<'_>) -> Reply {
@@ -228,10 +228,17 @@ impl BoardPlan {
                 nested: self.nested,
                 board_url: Some(path.to_owned()),
             };
-            return serve_page(state, action, &format!("{path}/continue/{key}"), false).await;
+            return serve_page(
+                state,
+                action,
+                StayProgress::default(),
+                &format!("{path}/continue/{key}"),
+                false,
+            )
+            .await;
         }
         if self.nested {
-            Reply::Html(StatusCode::OK, super::nested_page(link, false))
+            Reply::Html(StatusCode::OK, super::nested_page(link))
         } else {
             Reply::Redirect(link.clone())
         }

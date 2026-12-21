@@ -3,10 +3,19 @@
 <img src="docs/images/tiaotiaomao-banner.webp" alt="跳跳猫 · 自托管短链管理，一只橘白猫跃过三个链环" width="100%" />
 
 <p align="center">
+  <img src="docs/images/tiaotiaomao-logo.png" alt="跳跳猫 Logo" width="96" />
+</p>
+
+<p align="center">
   <a href="https://github.com/moeacgx/tiaotiaomao/releases/latest"><img src="https://img.shields.io/github/v/release/moeacgx/tiaotiaomao?style=for-the-badge&amp;logo=github&amp;label=Release&amp;color=6549db" alt="GitHub 最新版本" /></a>
   <img src="https://img.shields.io/badge/Rust-Axum-20232a?style=for-the-badge&amp;logo=rust&amp;logoColor=white" alt="Rust 与 Axum" />
   <img src="https://img.shields.io/badge/SQLite-003b57?style=for-the-badge&amp;logo=sqlite&amp;logoColor=white" alt="SQLite" />
   <a href="https://github.com/moeacgx/tiaotiaomao/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/moeacgx/tiaotiaomao/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI" alt="主分支持续集成状态" /></a>
+</p>
+
+<p align="center">
+  <a href="https://t.me/zhanzhangck"><img src="https://img.shields.io/badge/Telegram-站长仓库-blue?logo=telegram" alt="Telegram 频道：站长仓库" /></a>
+  <a href="https://t.me/vpsbbq"><img src="https://img.shields.io/badge/Telegram-NexHub_AI社区-blue?logo=telegram" alt="Telegram 交流群：NexHub AI 社区" /></a>
 </p>
 
 **跳跳猫** 是一个基于 Rust、Axum 和 SQLite 的自托管短链管理工具。短链入口固定，目标网址可以随时更换，已经分享出去的链接和二维码继续有效。
@@ -20,6 +29,41 @@
 - 📊 **访问分析**　查看真人访问、蜘蛛访问、独立访客、访问趋势和最近访客。
 - 🤖 **API 与 MCP**　通过 HTTP API 或 MCP 管理短链，支持密钥、权限和调用记录。
 - 🛡️ **访问前提醒**　为指定目标设置 VPN 提醒，并按访客地区决定是否显示。
+
+## 🖼️ 界面预览
+
+截图使用演示数据，点击缩略图可查看大图。
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="docs/images/ui/dashboard.webp"><img src="docs/images/ui/thumbs/dashboard.webp" alt="今日分时访问量与近七天访问趋势" width="100%" /></a><br />
+      <strong>数据概览</strong>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/ui/links.webp"><img src="docs/images/ui/thumbs/links.webp" alt="短链列表、分类筛选和访问量" width="100%" /></a><br />
+      <strong>短链管理</strong>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/ui/domains.webp"><img src="docs/images/ui/thumbs/domains.webp" alt="入口池、中转池和出口池的域名与监测状态" width="100%" /></a><br />
+      <strong>域名池</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="docs/images/ui/edit.webp"><img src="docs/images/ui/thumbs/edit.webp" alt="编辑短链的目标网址、线路权重和中转层数" width="100%" /></a><br />
+      <strong>多线路配置</strong>
+    </td>
+    <td align="center">
+      <a href="docs/images/ui/qr.webp"><img src="docs/images/ui/thumbs/qr.webp" alt="查看二维码并复制完整短链" width="100%" /></a><br />
+      <strong>短链二维码</strong>
+    </td>
+    <td align="center">
+      <a href="docs/images/ui/redirect.webp"><img src="docs/images/ui/thumbs/redirect.webp" alt="披风猫跳向下一个链环，显示第 2 跳的进度" width="100%" /></a><br />
+      <strong>多跳进度</strong>
+    </td>
+  </tr>
+</table>
 
 ## 🐳 Docker 部署（推荐）
 

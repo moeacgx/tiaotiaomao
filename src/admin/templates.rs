@@ -19,6 +19,7 @@ pub const TABLER_ICONS_SPRITE: &str = include_str!("assets/vendor/tabler/tabler-
 pub const ADMIN_CSS: &str = include_str!("assets/admin.css");
 pub const ADMIN_JS: &str = include_str!("assets/admin.js");
 static ADMIN_JS_HASH: OnceLock<String> = OnceLock::new();
+pub const LOGO_PNG: &[u8] = include_bytes!("../../docs/images/tiaotiaomao-logo.png");
 
 // Chart.js 4.4.7 (UMD build, MIT), only loaded by the dashboard page
 pub const CHART_JS: &str = include_str!("assets/vendor/chartjs/chart.umd.js");
@@ -114,7 +115,7 @@ pub fn layout_with_actions(
 <aside class="app-aside">
 <div class="aside-head">
 <a class="aside-brand" href="/admin/dashboard">
-<span class="brand-mark"><svg class="icon"><use href="#icon-route"/></svg></span>
+<span class="brand-mark"><img class="brand-logo" src="/admin/static/logo.png" alt=""></span>
 <span>跳跳猫<small class="brand-sub">TiaoTiaoMao 后台管理</small></span>
 </a>
 <button type="button" class="aside-toggle" aria-label="展开/收起菜单" data-action="toggle-aside">
@@ -204,7 +205,7 @@ pub fn login_page(error: Option<&str>, account_updated: bool) -> String {
 <div class="login-page">
 <div class="login-card">
 <div class="login-brand">
-<span class="brand-mark"><svg class="icon"><use href="#icon-route"/></svg></span>
+<span class="brand-mark"><img class="brand-logo" src="/admin/static/logo.png" alt=""></span>
 <h1 class="login-title">跳跳猫</h1>
 <p class="login-subtitle">TiaoTiaoMao 后台管理</p>
 </div>

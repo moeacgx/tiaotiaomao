@@ -271,6 +271,7 @@ async fn full_chain_with_pages_on() {
     let hop0 = follow(&app, entry.location()).await;
     assert_eq!(hop0.status, StatusCode::OK);
     assert!(hop0.body.contains("正在转接"));
+    assert!(hop0.body.contains("第 1 跳，共 3 跳"));
     assert!(hop0.body.contains("},500);"));
     let next = hop0.body.split("location.replace(\"").nth(1).unwrap();
     let hop1_url = next.split('"').next().unwrap().replace("\\u0026", "&");
@@ -282,6 +283,7 @@ async fn full_chain_with_pages_on() {
     let hop1 = follow(&app, &hop1_url).await;
     assert_eq!(hop1.status, StatusCode::OK);
     assert!(hop1.body.contains("正在转接"));
+    assert!(hop1.body.contains("第 2 跳，共 3 跳"));
     let next = hop1.body.split("location.replace(\"").nth(1).unwrap();
     let exit_url = next.split('"').next().unwrap().to_string();
 
@@ -291,6 +293,7 @@ async fn full_chain_with_pages_on() {
     let exit = follow(&app, &exit_url).await;
     assert_eq!(exit.status, StatusCode::OK);
     assert!(exit.body.contains("即将到达"));
+    assert!(exit.body.contains("第 3 跳，共 3 跳"));
     assert!(exit.body.contains("},500);"));
     assert!(exit
         .body
@@ -335,6 +338,7 @@ async fn url_overrides_beat_the_global_switches() {
     let entry = get(&app, ENTRY_HOST, &format!("/{}", code)).await;
     let hop0 = follow(&app, entry.location()).await;
     assert_eq!(hop0.status, StatusCode::OK, "中转强制开，应当停 0.5 秒");
+    assert!(hop0.body.contains("第 1 跳，共 2 跳"));
     let next = hop0.body.split("location.replace(\"").nth(1).unwrap();
     let hop1 = follow(&app, next.split('"').next().unwrap()).await;
     assert_eq!(hop1.status, StatusCode::OK);
@@ -360,6 +364,11 @@ async fn the_two_page_switches_are_independent() {
     let exit = follow(&app, next.split('"').next().unwrap()).await;
     assert_eq!(exit.status, StatusCode::FOUND);
     assert_eq!(exit.location(), TARGET);
+
+    // 只显示出口时，即使之前经过两次 302，页面也只有一跳。
+    set_switches(&app, false, false, true).await;
+    let exit = walk_to_exit(&app, &code).await;
+    assert!(exit.body.contains("第 1 跳，共 1 跳"));
 }
 
 // ---------------------------------------------------------------------------
@@ -396,6 +405,7 @@ async fn nested_exit_with_page_stays_then_nests_on_the_same_host() {
     let exit = walk_to_exit(&app, &code).await;
     assert_eq!(exit.status, StatusCode::OK);
     assert!(exit.body.contains("即将到达"));
+    assert!(exit.body.contains("第 3 跳，共 3 跳"));
     assert!(exit.body.contains("},500);"));
     assert!(exit.body.contains(&format!("f.src=\"{}\"", TARGET)));
     // 嵌套在这个页面里，不是跳走
@@ -446,6 +456,7 @@ async fn no_schedulable_exit_opens_the_target_directly() {
     let hop0 = follow(&app, entry.location()).await;
     assert_eq!(hop0.status, StatusCode::OK);
     // 出口抽空：中转页之后直接是目标链接
+    assert!(hop0.body.contains("第 1 跳，共 1 跳"));
     assert!(hop0
         .body
         .contains(&format!("location.replace(\"{}\")", TARGET)));

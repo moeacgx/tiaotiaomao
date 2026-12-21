@@ -1,8 +1,8 @@
 //! HTML the visitor sees: the 0.5 second transit and exit pages, the nested exit page and
 //! the error pages. All text is Chinese. Nothing here decides where a visit goes.
 
-/// How long a stay page is shown before it moves on, in milliseconds (fixed by the spec)
-pub const STAY_MS: u64 = 500;
+use super::visits::StayProgress;
+use crate::page::PAGE_DISPLAY_DURATION;
 
 pub fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -39,14 +39,13 @@ pub fn is_web_url(url: &str) -> bool {
 const STYLE: &str = "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
 background:#f4f6fa;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif}\
 main{text-align:center;padding:2rem}h1{font-size:1.4rem;margin:1rem 0 .5rem}p{margin:.4rem 0;color:#4b5563}\
-a{color:#2563eb}.spin{width:2.2rem;height:2.2rem;margin:0 auto;border:.25rem solid #d1d5db;border-top-color:#2563eb;\
-border-radius:50%;animation:s .8s linear infinite}@keyframes s{to{transform:rotate(360deg)}}";
+a{color:#2563eb}";
 
-fn shell(title: &str, body: &str, script: &str) -> String {
+fn shell(title: &str, body: &str) -> String {
     format!(
         "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-<title>{title}</title><style>{STYLE}</style></head><body>{body}{script}</body></html>",
+<title>{title}</title><style>{STYLE}</style></head><body>{body}</body></html>",
         title = escape_html(title),
     )
 }
@@ -86,67 +85,62 @@ button:hover{{background:#1d4ed8}}button:focus-visible,a:focus-visible{{outline:
         domain = escape_html(domain),
         action = escape_html(action),
     );
-    shell("访问前提醒", &body, "")
+    shell("访问前提醒", &body)
 }
 
-/// What a stay page says
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StayKind {
-    /// A transit layer
+/// 直接跳转和嵌套出口共用停留页，只有计时结束后的动作不同。
+pub(super) enum StayKind {
     Transit,
-    /// The exit, before jumping to the target or nesting it
     Exit,
-}
-
-fn stay_texts(kind: StayKind) -> (&'static str, &'static str) {
-    match kind {
-        StayKind::Transit => ("正在转接", "请稍候，马上前往下一站。"),
-        StayKind::Exit => ("即将到达", "请稍候，正在打开目标页面。"),
-    }
-}
-
-/// The 0.5 second page: shows a short message, then goes to `next_url`
-pub fn stay_page(kind: StayKind, next_url: &str) -> String {
-    let (title, hint) = stay_texts(kind);
-    let body = format!(
-        "<main><div class=\"spin\"></div><h1>{title}</h1><p>{hint}</p>\
-<p><a href=\"{href}\">如果没有自动跳转，请点击这里</a></p></main>",
-        href = escape_html(next_url),
-    );
-    let script = format!(
-        "<script>setTimeout(function(){{location.replace({url})}},{STAY_MS});</script>",
-        url = js_string(next_url),
-    );
-    shell(title, &body, &script)
+    Nested,
 }
 
 const FRAME_STYLE: &str =
     "iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0;background:#fff}";
 
-/// The exit page for nested mode: the target is opened inside this page, on the exit domain.
-/// With `stay` the page first shows the short message and puts the target in after 0.5 seconds.
-pub fn nested_page(target_url: &str, stay: bool) -> String {
-    let src = escape_html(target_url);
-    if !stay {
-        let body = format!(
-            "<style>{FRAME_STYLE}</style><iframe src=\"{src}\" title=\"目标页面\"></iframe>\
-<noscript><p><a href=\"{src}\">打开目标页面</a></p></noscript>"
-        );
-        return shell("目标页面", &body, "");
-    }
-    let (title, hint) = stay_texts(StayKind::Exit);
+pub(super) fn stay_page(kind: StayKind, next_url: &str, progress: StayProgress) -> String {
+    let StayProgress { current, total } = progress;
+    let title = match kind {
+        StayKind::Transit => "正在转接",
+        StayKind::Exit | StayKind::Nested => "即将到达",
+    };
+    let url = js_string(next_url);
+    let (frame, advance) = match kind {
+        StayKind::Nested => (
+            format!(
+                r#"<style>{FRAME_STYLE}iframe[hidden]{{display:none}}</style>
+<iframe id="frame" title="目标页面" hidden></iframe>"#
+            ),
+            format!(
+                "var f=document.getElementById('frame');f.src={url};f.hidden=false;\
+                 document.getElementById('wait').hidden=true;"
+            ),
+        ),
+        StayKind::Transit | StayKind::Exit => (String::new(), format!("location.replace({url})")),
+    };
+    // 先注册跳转计时器。动画单独执行，浏览器不支持画布时仍能自动继续。
     let body = format!(
-        "<style>{FRAME_STYLE}iframe[hidden]{{display:none}}</style>\
-<main id=\"wait\"><div class=\"spin\"></div><h1>{title}</h1><p>{hint}</p>\
-<p><a href=\"{src}\">如果没有自动打开，请点击这里</a></p></main>\
-<iframe id=\"frame\" title=\"目标页面\" hidden></iframe>"
+        include_str!("stay.html"),
+        style = include_str!("stay.css"),
+        current = current,
+        total = total,
+        href = escape_html(next_url),
+        frame = frame,
+        advance = advance,
+        duration = PAGE_DISPLAY_DURATION.as_millis(),
+        animation = include_str!("stay.js"),
     );
-    let script = format!(
-        "<script>setTimeout(function(){{var f=document.getElementById('frame');\
-f.src={url};f.hidden=false;document.getElementById('wait').hidden=true;}},{STAY_MS});</script>",
-        url = js_string(target_url),
+    shell(title, &body)
+}
+
+/// 关闭出口停留页或已确认访问提醒时，直接嵌套目标。
+pub fn nested_page(target_url: &str) -> String {
+    let src = escape_html(target_url);
+    let body = format!(
+        "<style>{FRAME_STYLE}</style><iframe src=\"{src}\" title=\"目标页面\"></iframe>\
+<noscript><p><a href=\"{src}\">打开目标页面</a></p></noscript>"
     );
-    shell(title, &body, &script)
+    shell("目标页面", &body)
 }
 
 /// An error page with a Chinese title and explanation
@@ -156,7 +150,7 @@ pub fn error_page(title: &str, message: &str) -> String {
         escape_html(title),
         escape_html(message)
     );
-    shell(title, &body, "")
+    shell(title, &body)
 }
 
 #[cfg(test)]
@@ -175,21 +169,39 @@ mod tests {
 
     #[test]
     fn stay_page_is_half_a_second_and_escaped() {
-        let page = stay_page(StayKind::Transit, "https://a.com/?x=\"</script><b>");
+        let page = stay_page(
+            StayKind::Transit,
+            "https://a.com/?x=\"</script><b>",
+            StayProgress {
+                current: 2,
+                total: 3,
+            },
+        );
         assert!(page.contains("},500);"));
         assert!(page.contains("正在转接"));
         assert!(!page.contains("</script><b>"));
         assert!(page.contains("&quot;&lt;/script&gt;"));
-        assert_eq!(page.matches("</script>").count(), 1);
+        assert_eq!(page.matches("</script>").count(), 2);
+        assert!(page.contains("正在跳转到目标页面"));
+        assert!(page.contains("手动继续"));
+        assert!(page.contains("aria-valuetext=\"第 2 跳，共 3 跳\""));
+        assert!(page.contains("data-duration=\"500\""));
     }
 
     #[test]
     fn nested_page_waits_only_when_asked() {
-        let waiting = nested_page("https://t.com/", true);
+        let waiting = stay_page(
+            StayKind::Nested,
+            "https://t.com/",
+            StayProgress {
+                current: 1,
+                total: 1,
+            },
+        );
         assert!(waiting.contains("},500);"));
         assert!(waiting.contains("hidden"));
 
-        let immediate = nested_page("https://t.com/", false);
+        let immediate = nested_page("https://t.com/");
         assert!(!immediate.contains("setTimeout"));
         assert!(immediate.contains("<iframe src=\"https://t.com/\""));
     }
