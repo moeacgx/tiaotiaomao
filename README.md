@@ -30,6 +30,41 @@
 - 🤖 **API 与 MCP**　通过 HTTP API 或 MCP 管理短链，支持密钥、权限和调用记录。
 - 🛡️ **访问前提醒**　为指定目标设置 VPN 提醒，并按访客地区决定是否显示。
 
+## 🖼️ 界面预览
+
+截图使用演示数据，点击缩略图可查看大图。
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="docs/images/ui/dashboard.webp"><img src="docs/images/ui/thumbs/dashboard.webp" alt="今日分时访问量与近七天访问趋势" width="100%" /></a><br />
+      <strong>数据概览</strong>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/ui/links.webp"><img src="docs/images/ui/thumbs/links.webp" alt="短链列表、分类筛选和访问量" width="100%" /></a><br />
+      <strong>短链管理</strong>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/ui/domains.webp"><img src="docs/images/ui/thumbs/domains.webp" alt="入口池、中转池和出口池的域名与监测状态" width="100%" /></a><br />
+      <strong>域名池</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="docs/images/ui/edit.webp"><img src="docs/images/ui/thumbs/edit.webp" alt="编辑短链的目标网址、线路权重和中转层数" width="100%" /></a><br />
+      <strong>多线路配置</strong>
+    </td>
+    <td align="center">
+      <a href="docs/images/ui/qr.webp"><img src="docs/images/ui/thumbs/qr.webp" alt="查看二维码并复制完整短链" width="100%" /></a><br />
+      <strong>短链二维码</strong>
+    </td>
+    <td align="center">
+      <a href="docs/images/ui/redirect.webp"><img src="docs/images/ui/thumbs/redirect.webp" alt="披风猫跳向下一个链环，显示第 2 跳的进度" width="100%" /></a><br />
+      <strong>多跳进度</strong>
+    </td>
+  </tr>
+</table>
+
 ## 🐳 Docker 部署（推荐）
 
 准备好 Docker 后，在服务器执行：
