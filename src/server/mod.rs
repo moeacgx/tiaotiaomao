@@ -45,7 +45,7 @@ use crate::storage::{DomainPool, Storage, VisitRecord};
 
 use html::{error_page, is_web_url, nested_page, stay_page, StayKind};
 use selection::{BoardPlan, Step};
-use visits::{Hop, HopAction, VisitStore};
+use visits::{Hop, HopAction, StayProgress, VisitStore};
 
 /// Path prefix of the hops of a planned visit
 const HOP_PREFIX: &str = "_hop";
@@ -468,10 +468,7 @@ async fn plan_jump(
     let mut hops: Vec<Hop> = hostnames
         .into_iter()
         .zip(actions)
-        .map(|(hostname, action)| Hop {
-            hostname: hostname.to_owned(),
-            action: HopAction::Page(action),
-        })
+        .map(|(hostname, action)| Hop::new(hostname.to_owned(), HopAction::Page(action)))
         .collect();
     let Some(last) = hops.last_mut() else {
         return internal_error();
@@ -637,6 +634,7 @@ async fn hop_visit(
                 serve_page(
                     state,
                     action,
+                    hop.progress,
                     &format!("{path}/continue"),
                     matches!(step, Step::Confirm),
                 )
@@ -650,6 +648,7 @@ async fn hop_visit(
 async fn serve_page(
     state: &PublicState,
     action: PageAction,
+    progress: StayProgress,
     confirm_path: &str,
     confirm: bool,
 ) -> Reply {
@@ -664,7 +663,7 @@ async fn serve_page(
             }
             if confirm {
                 return if nested {
-                    Reply::Html(StatusCode::OK, nested_page(&target_url, false))
+                    Reply::Html(StatusCode::OK, nested_page(&target_url))
                 } else {
                     Reply::Redirect(target_url)
                 };
@@ -694,27 +693,34 @@ async fn serve_page(
             )
         }
         _ if confirm => Reply::not_found(),
-        PageAction::ShowTransit { next_url, .. } => {
-            Reply::Html(StatusCode::OK, stay_page(StayKind::Transit, &next_url))
-        }
+        PageAction::ShowTransit { next_url, .. } => Reply::Html(
+            StatusCode::OK,
+            stay_page(StayKind::Transit, &next_url, progress),
+        ),
         PageAction::ShowExitThenJump { target_url, .. } => {
             if !is_web_url(&target_url) {
                 return invalid_target();
             }
-            Reply::Html(StatusCode::OK, stay_page(StayKind::Exit, &target_url))
+            Reply::Html(
+                StatusCode::OK,
+                stay_page(StayKind::Exit, &target_url, progress),
+            )
         }
         PageAction::ShowExitThenNest { target_url, .. } => {
             if !is_web_url(&target_url) {
                 return invalid_target();
             }
-            Reply::Html(StatusCode::OK, nested_page(&target_url, true))
+            Reply::Html(
+                StatusCode::OK,
+                stay_page(StayKind::Nested, &target_url, progress),
+            )
         }
         PageAction::Redirect { next_url } => Reply::Redirect(next_url),
         PageAction::NestImmediate { target_url, .. } => {
             if !is_web_url(&target_url) {
                 return invalid_target();
             }
-            Reply::Html(StatusCode::OK, nested_page(&target_url, false))
+            Reply::Html(StatusCode::OK, nested_page(&target_url))
         }
     }
 }

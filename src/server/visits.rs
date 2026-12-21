@@ -22,6 +22,35 @@ pub const MAX_VISITS: usize = 100_000;
 pub(super) struct Hop {
     pub hostname: String,
     pub action: HopAction,
+    pub progress: StayProgress,
+}
+
+/// 仅统计实际展示的停留页，序号从 1 开始。
+#[derive(Clone, Copy, Default)]
+pub(super) struct StayProgress {
+    pub current: usize,
+    pub total: usize,
+}
+
+impl Hop {
+    pub fn new(hostname: String, action: HopAction) -> Self {
+        Self {
+            hostname,
+            action,
+            progress: StayProgress::default(),
+        }
+    }
+
+    fn shows_stay(&self) -> bool {
+        matches!(
+            self.action,
+            HopAction::Page(
+                PageAction::ShowTransit { .. }
+                    | PageAction::ShowExitThenJump { .. }
+                    | PageAction::ShowExitThenNest { .. }
+            )
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -63,7 +92,15 @@ impl VisitStore {
     }
 
     /// Keep a planned visit under `token`. Returns false when the store is full.
-    pub(super) fn insert(&self, token: String, hops: Vec<Hop>) -> bool {
+    pub(super) fn insert(&self, token: String, mut hops: Vec<Hop>) -> bool {
+        // 选线和访问提醒可能替换末跳。等规划完成再编号，刷新或重试时复用同一进度。
+        let total = hops.iter().filter(|hop| hop.shows_stay()).count();
+        for (index, hop) in hops.iter_mut().filter(|hop| hop.shows_stay()).enumerate() {
+            hop.progress = StayProgress {
+                current: index + 1,
+                total,
+            };
+        }
         let mut visits = self.lock();
         let now = Instant::now();
         if visits.len() >= self.max / 2 {
@@ -107,12 +144,12 @@ mod tests {
     use super::*;
 
     fn hop(host: &str) -> Hop {
-        Hop {
-            hostname: host.to_string(),
-            action: HopAction::Page(PageAction::Redirect {
+        Hop::new(
+            host.to_string(),
+            HopAction::Page(PageAction::Redirect {
                 next_url: "https://target.example/".to_string(),
             }),
-        }
+        )
     }
 
     #[test]

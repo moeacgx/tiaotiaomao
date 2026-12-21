@@ -1,0 +1,70 @@
+* { box-sizing: border-box; }
+body {
+    min-height: 100svh;
+    padding: 28px 18px;
+    background: #f4f5fa;
+    color: #191c31;
+    font: 15px/1.5 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+main {
+    width: min(100%, 590px);
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    background: white;
+    border-radius: 24px;
+    box-shadow: 0 14px 36px -16px #25235a2e, 0 2px 5px #25235a08;
+}
+header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 22px 28px;
+}
+h1 { margin: 0; font-size: 22px; line-height: 1.4; letter-spacing: .03em; font-weight: 750; }
+.count { color: #62667a; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.count strong { color: #5643db; font-size: 18px; margin-inline: 3px; }
+canvas:not([hidden]) { display: block; width: 100%; }
+footer { padding: 21px 28px 15px; }
+.track {
+    height: 7px;
+    margin-bottom: 10px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #eae9f5;
+    mask: linear-gradient(to right, #000 calc(100% - 5px), transparent 0)
+        0 0 / calc((100% + 5px) / var(--segments, 1)) 100% repeat-x;
+}
+.fill {
+    height: 100%;
+    background: #6954f1;
+    transform-origin: left;
+    transform: scaleX(var(--progress));
+}
+.manual { color: #64697e; font-size: 14px; }
+a {
+    display: inline-block;
+    padding: 8px 4px;
+    color: #5643cf;
+    text-decoration: none;
+    font-weight: 600;
+}
+a:hover { text-decoration: underline; }
+a:focus-visible { outline: 3px solid #9686fb; outline-offset: 2px; }
+@media (max-width: 540px) {
+    body { padding: 17px 14px; }
+    main { border-radius: 19px; }
+    header { padding: 18px 20px; }
+    h1 { font-size: clamp(16px, 5vw, 20px); }
+    .count { font-size: 13px; }
+    .count strong { font-size: 16px; }
+    footer { padding: 16px 20px 10px; }
+    .track { margin-bottom: 8px; }
+    .manual { font-size: 13px; }
+    a { padding-block: 12px; }
+}
+@media (max-width: 340px) {
+    header { padding: 16px 12px; }
+}
